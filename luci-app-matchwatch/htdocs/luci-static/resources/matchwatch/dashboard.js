@@ -28,7 +28,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.47.7", reloading = false;
+var BUILT = "0.48.0", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -1786,6 +1786,10 @@ function pageTools() {
 	if (!RO) {
 		// a port that is wrong makes a feature quietly do nothing, so say so at the top of every Tools tab
 		if (i.port_warn) view.appendChild(h("div", { cls: "banner bad" }, h("p", null, h("b", "A port looks wrong. "), i.port_warn)));
+		// a clock nothing keeps right puts every recorded time out, and jumps when something does (0.48.0)
+		if (i.clock === "off" || i.clock === "down" || i.clock === "nodns") view.appendChild(h("div", { cls: "banner bad" }, h("p", null, h("b", "Nothing keeps the router's clock right. "),
+			i.clock === "off" ? "Time synchronisation is switched off." : i.clock === "down" ? "Time synchronisation is on, but its service is not running." : "The time service is running but has reached no time server.",
+			" Times MatchWatch records may be out. Router clock, on the Checks tab, says more and can put it right.")));
 		var seg = h("div", { cls: "seg" });
 		TOOLTABS.forEach(function (t) { var a = h("a", { href: "#/tools/" + t[0], text: t[1] }); if (t[0] === tab) a.setAttribute("aria-current", "page"); seg.appendChild(a); });
 		view.appendChild(seg);
@@ -1854,6 +1858,33 @@ function pageTools() {
 		});
 		view.appendChild(tool("NAT type", "Says what your router's side makes likely for the NAT type games report, and why. It looks at whether your internet address is really your own, whether another router sits in front of this one, and whether anything opens ports for your gaming device. It asks one outside server which address it sees you as and shows no address. The check itself changes nothing; where nothing opens ports for your games, it offers one button that installs UPnP if it is missing and switches it on for your gaming device only.",
 			h("div", { cls: "actions" }, natBtn), natOut));
+		// the router's clock (0.48.0): one outside clock asked, NTP's state read, and one button with an undo
+		var clkOut = h("div"), clkBtn = h("button", { type: "button", text: "Check the clock" });
+		clkBtn.addEventListener("click", function () {
+			clkOut.textContent = "";
+			clkBtn.disabled = true; clkBtn.textContent = "Working...";
+			api("clock").then(function (j) {
+				clkBtn.disabled = false; clkBtn.textContent = "Check the clock";
+				if (!j.ok) { toast(j.out || j.error || "That did not work.", true); return; }
+				var lines = String(j.out || "").split("\n").map(function (s) { return s.split("\t"); }), first = lines.shift() || [], fix = false, undo = false, ul = h("ul", { cls: "natlist" });
+				clkOut.appendChild(h("p", { cls: "lede " + (first[0] === "ok" ? "ok" : first[0] === "warn" ? "low" : ""), text: first[1] || "No result." }));
+				lines.forEach(function (x) {
+					if (x[0] === "fix") fix = true; else if (x[0] === "undo") undo = true;
+					else if (x[1]) ul.appendChild(h("li", { cls: x[0] === "warn" ? "low" : x[0] === "ok" ? "ok" : "", text: x[1] }));
+				});
+				clkOut.appendChild(ul);
+				if (fix || undo) {
+					// the time service needs a little while to reach a server and set the clock, so look again after it
+					var again = function (o) { toast(o || "Done."); setTimeout(function () { clkBtn.click(); }, 20000); }, acts = h("div", { cls: "actions" });
+					if (fix) acts.appendChild(act("Put the clock right", "clockfix", null, { solid: true, confirm: "Change the router's time settings?", done: again }));
+					if (undo) acts.appendChild(act("Put the time settings back", "clockundo", null, { confirm: "Put them back as they were?", done: again }));
+					clkOut.appendChild(acts);
+					clkOut.appendChild(h("p", { cls: "note", text: "Putting it right switches time synchronisation on and adds two time servers given by address (Cloudflare's), beside any already there, so they work even where the router cannot look names up. It then restarts the time service, which sets the clock within a minute or two. The second button takes out exactly what MatchWatch added." }));
+				}
+			});
+		});
+		view.appendChild(tool("Router clock", "Whether the router's clock is right, and whether anything keeps it right. A wrong clock puts every time MatchWatch records out, and when it is put right it jumps, which a match in progress sees as a freeze. It asks one outside clock the time and sends nothing about you. The check changes nothing; where nothing keeps the clock right it offers one button to put that right.",
+			h("div", { cls: "actions" }, clkBtn), clkOut));
 		view.appendChild(tool("Test your line", "Twenty seconds of pings from the router to your provider and two public servers, with no game needed. Use it before you queue to see whether your connection is steady tonight. It changes nothing.",
 			h("div", { cls: "actions" }, lineBtn), lineOut));
 
@@ -2118,7 +2149,7 @@ function setState() {
 	if (!st) { e.className = ""; e.textContent = "Can't read data from the router"; }
 	else if (st.why && v !== "on") { e.className = ""; e.textContent = "MatchWatch cannot start"; }
 	else if (v === "stopped") { e.className = ""; e.textContent = "MatchWatch is stopped"; }
-	else if (v === "starting") { e.className = ""; e.textContent = "MatchWatch is starting"; }
+	else if (v === "starting") { e.className = ""; e.textContent = st.clock ? "MatchWatch is waiting for the router's clock" : "MatchWatch is starting"; }
 	else if (v === "off") { e.className = ""; e.textContent = "MatchWatch is not running"; }
 	else if (s) { e.className = "on"; e.textContent = "In a match, " + mins(s.age); }
 	else { e.className = ""; e.textContent = "Waiting for a match"; }
@@ -2147,7 +2178,7 @@ function svcPaint() {
 	if (SVC.wait) say = SVC.wait + "...";
 	else if (why) { cls = "off"; say = "Not running: it stops as soon as it starts"; }
 	else if (v === "on") { cls = "on"; say = "Running" + (st.since ? " since " + when(st.since) : "") + (m ? ". A match is in progress." : ""); }
-	else if (v === "starting") say = "Starting...";
+	else if (v === "starting") say = st.clock ? "Waiting for the router's clock to be set, two minutes at most..." : "Starting...";
 	else if (v === "stopped") { cls = "off"; say = "Stopped since " + when(st.stopped); }
 	else { cls = "off"; say = "Not running"; }
 	box.appendChild(h("p", { cls: "svc " + cls, role: "status", text: say }));

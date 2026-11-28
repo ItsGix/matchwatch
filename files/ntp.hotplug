@@ -1,0 +1,7 @@
+# MatchWatch, installed as /etc/hotplug.d/ntp/60-matchwatch (0.48.0).
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 ItsGix and the MatchWatch contributors
+# OpenWrt's time service runs this when it sets the clock (step), when its standing changes (stratum), every
+# eleven minutes while the clock is set (periodic) and when it loses it (unsync). MatchWatch notes that the
+# clock is set, and starts afresh after the clock has jumped, never in the middle of a match.
+[ -x /usr/bin/matchwatch ] && /usr/bin/matchwatch _ntp "$ACTION" "$stratum" "$offset" >/dev/null 2>&1 &

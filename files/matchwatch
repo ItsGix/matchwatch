@@ -7,7 +7,7 @@
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.47.7"
+VERSION="0.48.0"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -488,7 +488,7 @@ export_json() {
 	awk -F'\t' -v now="$(date +%s)" 'BEGIN { printf "[" } $1 != "" { gsub(/["\\]/, " ", $4); printf "%s{\"ip\":\"%s\",\"days\":%s,\"reason\":\"%s\"}", (n++ ? "," : ""), $1, ($2 == 0 ? "null" : int(($2 - now + 86399) / 86400)), $4 } END { print "]" }' "$DATA/blocklist" > "$RUN/www/blocklist.json.tmp" && mv -f "$RUN/www/blocklist.json.tmp" "$RUN/www/blocklist.json"
 	pb_json
 	find_ifaces; qos_dev
-	printf '{"version":"%s","device":"%s","stay":"%s","autoblock":%s,"notify":%s,"pc_score":%s,"geo":%s,"block_days":%s,"stays":[%s],"web":%s,"qosmate":%s,"away":%s,"allowed":[%s],"pool":[%s],"latest":"%s","lan_if":"%s","wan_if":"%s","qos_if":"%s","port_warn":"%s","filt":%s,"ping":[%s]}\n' "$VERSION" "$DEVICE_IP" "$(stay_names | sed 's/["\\]/ /g')" "$( [ "$AUTOBLOCK" = 1 ] && echo true || echo false )" "$( [ -n "$NTFY_URL" ] && echo true || echo false )" "$( [ "$PC_SCORE" = 0 ] && echo false || echo true )" "$( [ "$GEO" = 1 ] && echo true || echo false )" "${BLOCK_DAYS:-14}" "$(awk -F'\t' 'NF >= 4 { gsub(/["\\]/, " ", $1); printf "%s\"%s\"", (n++ ? "," : ""), $1 }' "$DATA/stay" 2>/dev/null)" "$( [ "$WEB" = 1 ] && echo true || echo false )" "$( [ -x /etc/init.d/qosmate ] && echo true || echo false )" "$(cat "$RUN/away.count" 2>/dev/null | head -n 1 | grep '^[0-9][0-9]*$' || echo 0)" "$(awk '$1 ~ /^[0-9.]+$/ { printf "%s\"%s\"", (n++ ? "," : ""), $1 }' "$DATA/allow" 2>/dev/null)" "$(awk -F'\t' 'NF >= 4 { gsub(/["\\]/, " ", $1); c = ($5 != "" && $5 != "-"); printf "%s{\"n\":%d,\"name\":\"%s\",\"lat\":%s,\"lon\":%s,\"km\":%d,\"cc\":\"%s\"}", (n++ ? "," : ""), NR, $1, (c || $2 !~ /^-?[0-9.]+$/ ? "null" : $2), (c || $3 !~ /^-?[0-9.]+$/ ? "null" : $3), $4 + 0, (c ? $5 : "") }' "$DATA/stay" 2>/dev/null)" "$(update_shown)" "$(jesc "$LAN_IF")" "$(jesc "$WAN_IF")" "$( [ -x /etc/init.d/qosmate ] && jesc "$QWAN" )" "$(jesc "$(ports_check | awk -F'\t' '$1 == "WARN" { printf "%s%s", (n++ ? " " : ""), $2 }')")" "$(filt_at)" "$(ping_load; echo "$PLO,$PHI")" > "$RUN/www/info.json"
+	printf '{"version":"%s","device":"%s","stay":"%s","autoblock":%s,"notify":%s,"pc_score":%s,"geo":%s,"block_days":%s,"stays":[%s],"web":%s,"qosmate":%s,"away":%s,"allowed":[%s],"pool":[%s],"latest":"%s","lan_if":"%s","wan_if":"%s","qos_if":"%s","port_warn":"%s","filt":%s,"ping":[%s],"clock":"%s"}\n' "$VERSION" "$DEVICE_IP" "$(stay_names | sed 's/["\\]/ /g')" "$( [ "$AUTOBLOCK" = 1 ] && echo true || echo false )" "$( [ -n "$NTFY_URL" ] && echo true || echo false )" "$( [ "$PC_SCORE" = 0 ] && echo false || echo true )" "$( [ "$GEO" = 1 ] && echo true || echo false )" "${BLOCK_DAYS:-14}" "$(awk -F'\t' 'NF >= 4 { gsub(/["\\]/, " ", $1); printf "%s\"%s\"", (n++ ? "," : ""), $1 }' "$DATA/stay" 2>/dev/null)" "$( [ "$WEB" = 1 ] && echo true || echo false )" "$( [ -x /etc/init.d/qosmate ] && echo true || echo false )" "$(cat "$RUN/away.count" 2>/dev/null | head -n 1 | grep '^[0-9][0-9]*$' || echo 0)" "$(awk '$1 ~ /^[0-9.]+$/ { printf "%s\"%s\"", (n++ ? "," : ""), $1 }' "$DATA/allow" 2>/dev/null)" "$(awk -F'\t' 'NF >= 4 { gsub(/["\\]/, " ", $1); c = ($5 != "" && $5 != "-"); printf "%s{\"n\":%d,\"name\":\"%s\",\"lat\":%s,\"lon\":%s,\"km\":%d,\"cc\":\"%s\"}", (n++ ? "," : ""), NR, $1, (c || $2 !~ /^-?[0-9.]+$/ ? "null" : $2), (c || $3 !~ /^-?[0-9.]+$/ ? "null" : $3), $4 + 0, (c ? $5 : "") }' "$DATA/stay" 2>/dev/null)" "$(update_shown)" "$(jesc "$LAN_IF")" "$(jesc "$WAN_IF")" "$( [ -x /etc/init.d/qosmate ] && jesc "$QWAN" )" "$(jesc "$(ports_check | awk -F'\t' '$1 == "WARN" { printf "%s%s", (n++ ? " " : ""), $2 }')")" "$(filt_at)" "$(ping_load; echo "$PLO,$PHI")" "$(clock_local)" > "$RUN/www/info.json"
 	regions_export
 	{ printf '['; [ -f "$DATA/favourites" ] && awk -F'\t' '$1 ~ /^[0-9.]+$/ { for (i = 2; i <= 5; i++) gsub(/["\\]/, " ", $i); printf "%s{\"ip\":\"%s\",\"game\":\"%s\",\"city\":\"%s\",\"cc\":\"%s\",\"org\":\"%s\"}", (n++ ? "," : ""), $1, $2, $3, $4, $5 }' "$DATA/favourites"; echo ']'; } > "$RUN/www/favourites.json.tmp" && mv -f "$RUN/www/favourites.json.tmp" "$RUN/www/favourites.json"
 	{ printf '['; [ -f "$DATA/games.local" ] && awk -F'|' '!/^#/ && NF >= 2 { for (i = 1; i <= 4; i++) gsub(/["\\]/, " ", $i); printf "%s{\"name\":\"%s\",\"ports\":\"%s\",\"kind\":\"%s\",\"hosts\":\"%s\"}", (n++ ? "," : ""), $1, $2, $3, $4 }' "$DATA/games.local"; echo ']'; } > "$RUN/www/mygames.json.tmp" && mv -f "$RUN/www/mygames.json.tmp" "$RUN/www/mygames.json"
@@ -524,6 +524,8 @@ cmd_after() { # note overall
 	[ "$(cnt "$DATA/sessions.tsv")" -gt 5200 ] && tail -n 5000 "$DATA/sessions.tsv" > "$DATA/sessions.tsv.trim.$$" && mv -f "$DATA/sessions.tsv.trim.$$" "$DATA/sessions.tsv"
 	logger -t matchwatch "$1" 2>/dev/null
 	if [ "$NOTIFY_EVERY_MATCH" = 1 ] || [ "${2:-100}" -lt "$WARN_SCORE" ]; then [ -n "$NTFY_URL" ] && fetch "$NTFY_URL" "Match ended: $(echo "$1" | sed 's/^Match on [^:]*: //; s/^\([0-9]*\/100 [A-Za-z]*\)\..*/\1/')." >/dev/null; fi
+	# NTP set the clock during that match (cmd_ntp): start the engine afresh now that it is over
+	if [ -f "$RUN/clock.restart" ] && [ -z "$CONF" ]; then rm -f "$RUN/clock.restart"; ( sleep 5; /etc/init.d/matchwatch restart ) >/dev/null 2>&1 & fi
 	return 0
 }
 
@@ -3199,6 +3201,9 @@ cmd_action() { # action [arg] [days] [place] [name] : prints the result; a non-z
 		natunfix) cmd_natjob unfix ;;
 		natfwd) cmd_natfwd "$arg" ;;
 		natunfwd) cmd_natunfwd ;;
+		clock) clock_check ;;
+		clockfix) cmd_clockfix ;;
+		clockundo) cmd_clockundo ;;
 		qosadvice) cmd_qosadvice ;;
 		pbadvice) cmd_pbadvice ;;
 		lossadvice) cmd_lossadvice ;;
@@ -3596,6 +3601,7 @@ cmd_run() {
 	[ -s "$DATA/hold" ] && staying && ( sleep 6; pgrep -f analyze.awk >/dev/null 2>&1 && hold_apply >/dev/null 2>&1 ) &
 	staying && ( sleep 3; stay_ranges >/dev/null 2>&1 ) &
 	web_setup; export_json
+	clock_wait
 	# a start that follows a failure says what the failure was
 	[ -s "$RUN/fail" ] && w="\"why\":\"$(head -n 1 "$RUN/fail" | tr -d '"\\')\","
 	echo "{\"ts\":0,\"starting\":1,${w}\"sessions\":[],\"candidates\":0,\"flows\":0}" > "$RUN/www/status.json"
@@ -3670,6 +3676,159 @@ cmd_last() {
 # found one. Each line printed is a level (ok, note or WARN), a tab, and a sentence saying where to fix it:
 # MatchWatch's own two ports under Settings, Advanced; QoSmate's port in QoSmate's settings, never here,
 # because a second opinion about that port is exactly what went wrong.
+# ---- the router's clock (0.48.0)
+# A router with no battery-backed clock starts at the time its files were last written and is put right by NTP.
+# When NTP never gets through, every time MatchWatch writes is out, the clock jumps when it is put right, and https
+# can fail. Found on the owner's router: ntpd runs in OpenWrt's sandbox (ujail), which keeps the DNS settings as they
+# were when it started. It started at boot before the internet connection had written them, so it could look up no
+# time server, and the clock drifted 21 s in nine days with nothing in the log. A restart of sysntpd cures it until
+# the next reboot; time servers given by address cure it for good.
+CLOCK_URL="${MW_CLOCK_URL:-http://1.1.1.1/cdn-cgi/trace}"	# plain http on purpose: a clock far enough out breaks https
+CLOCK_IPS="162.159.200.1 162.159.200.123"	# Cloudflare's NTP service by address: no name to look up
+ntp_pids() { # the time service itself, judged by the program it runs: the sandbox around it is called ntpd too,
+	# carries "-- /usr/sbin/ntpd" in its own command line and holds a socket of its own, while pgrep -x ntpd
+	# finds the sandbox and not the service
+	local p a
+	for p in $(pgrep -f ntpd 2>/dev/null); do
+		a="$(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null | head -n 1)"
+		[ "${a##*/}" = ntpd ] && echo "$p"
+	done
+}
+ntp_nodns() { # the time service can look no name up, and every server it is given is a name
+	# Read through /proc/<pid>/root: what the service sees inside its sandbox, which keeps the DNS settings as they
+	# were when it started. Counting its sockets does not tell: it holds none between polls even when all is well.
+	local p
+	[ -n "$(ntp_pids)" ] || return 1
+	upnp_uci -q get system.ntp.server 2>/dev/null | tr ' ' '\n' | grep -q '^[0-9][0-9.]*$' && return 1
+	for p in $(ntp_pids); do grep -q '^nameserver' "/proc/$p/root/etc/resolv.conf" 2>/dev/null && return 1; done
+	return 0
+}
+up_s() { local u; read -r u _ < /proc/uptime 2>/dev/null; mm_num "${u%%.*}"; }
+clock_ago() { # seconds since NTP last said the clock is set (through the hook in /etc/hotplug.d/ntp), or nothing
+	local t; [ -s "$RUN/clock.ntp" ] || return 1; read -r t _ < "$RUN/clock.ntp" || return 1
+	t="$(mm_num "$t")"; [ "$t" -gt 0 ] || return 1
+	echo $(( $(date +%s) - t ))
+}
+clock_local() { # off | down | nodns | synced | waiting | unknown, from this router alone, with nothing fetched
+	local a
+	[ -n "$MW_CLOCK_LOCAL" ] && { echo "$MW_CLOCK_LOCAL"; return 0; }
+	[ "$(upnp_uci -q get system.ntp.enabled 2>/dev/null)" = 0 ] && { echo off; return 0; }
+	[ -n "$(ntp_pids)" ] || { echo down; return 0; }
+	# the service says so every eleven minutes while the clock is set
+	if a="$(clock_ago)" && [ "$a" -ge 0 ] && [ "$a" -lt 1800 ]; then echo synced; return 0; fi
+	ntp_nodns && { echo nodns; return 0; }
+	if [ "$(up_s)" -lt 900 ]; then echo waiting; else echo unknown; fi
+}
+clock_offset() { # seconds an outside clock is ahead of this one (negative: this one is ahead), or nothing
+	local a b t
+	[ -n "$MW_CLOCK_OFF" ] && { echo "$MW_CLOCK_OFF"; return 0; }
+	a="$(date +%s)"; t="$(fetch "$CLOCK_URL" | sed -n 's/^ts=\([0-9]*\).*/\1/p' | head -n 1)"; b="$(date +%s)"
+	case "$t" in ""|*[!0-9]*) return 1 ;; esac
+	[ $((b - a)) -le 3 ] || return 1	# an answer that slow cannot time anything to the second
+	echo $(( t - (a + b) / 2 ))
+}
+clock_check() { # first line: ok|warn <tab> headline. Then: ok|note|warn <tab> sentence, then fix and undo lines
+	local st off="" a=0 head lvl=ok
+	st="$(clock_local)"
+	off="$(clock_offset)" && a="${off#-}"
+	if [ -n "$off" ] && [ "$a" -gt 2 ]; then
+		lvl=warn; head="The router's clock is $a seconds $( [ "$off" -gt 0 ] && echo slow || echo fast )"
+	elif [ -n "$off" ]; then
+		head="The router's clock is right"
+		case "$st" in off|down|nodns) lvl=warn; head="The router's clock is right for now, but nothing keeps it right" ;; esac
+	else
+		case "$st" in synced) head="The router's clock is kept right by NTP" ;; off|down|nodns) lvl=warn; head="Nothing keeps the router's clock right" ;; *) lvl=note; head="Could not tell whether the router's clock is right" ;; esac
+	fi
+	printf '%s\t%s\n' "$lvl" "$head"
+	if [ -z "$off" ]; then printf 'note\tAn outside clock could not be asked, so how far out this one is was not measured.\n'
+	elif [ "$a" -le 2 ]; then printf 'ok\tIt agrees with an outside clock to within %s seconds.\n' "$a"
+	else printf 'warn\tEvery time MatchWatch records is that far out, and when something does put the clock right it jumps, which a match in progress would see as a freeze.\n'; fi
+	case "$st" in
+		off) printf 'warn\tTime synchronisation (NTP) is switched off, under System, System, Time Synchronization, so nothing keeps the clock right.\n' ;;
+		down) printf 'warn\tTime synchronisation is switched on, but its service (sysntpd) is not running.\n' ;;
+		nodns) printf 'warn\tThe time service is running but cannot look up its time servers'"'"' names. On OpenWrt it runs in a sandbox that keeps the DNS settings as they were when it started, so one that starts before the internet connection is up can be left with none until it is restarted, and that happens again after every reboot. Time servers given by address need no lookup.\n' ;;
+		synced) printf 'ok\tThe time service last confirmed the time %s minute(s) ago.\n' "$(( $(clock_ago) / 60 ))" ;;
+		waiting) printf 'note\tThe router started under fifteen minutes ago and the time service has not confirmed the time yet.\n' ;;
+		*) printf 'note\tThe time service is running and talking to time servers, but has not confirmed the time since MatchWatch began listening for it, which it does every eleven minutes when all is well.\n' ;;
+	esac
+	case "$st" in off|down|nodns) printf 'fix\t1\n' ;; *) [ -n "$off" ] && [ "$a" -gt 5 ] && [ "$st" != synced ] && printf 'fix\t1\n' ;; esac
+	[ -s "$DATA/ntp.before" ] && printf 'undo\t1\n'
+	return 0
+}
+ntp_restart() { [ -n "$MW_UCI_DIR" ] && return 0; /etc/init.d/sysntpd enable >/dev/null 2>&1; /etc/init.d/sysntpd restart >/dev/null 2>&1; }
+# The fix: time synchronisation on, and two time servers by address beside whatever is there. The fourth place
+# MatchWatch writes another part of the router's settings, and like the others only on a button, with an undo:
+# ntp.before notes what it found and what it added, and the undo takes out exactly that.
+cmd_clockfix() {
+	local ip e had
+	mkdir -p "$DATA"
+	if [ ! -s "$DATA/ntp.before" ]; then
+		upnp_uci -q get system.ntp >/dev/null 2>&1 && had=1 || had=0
+		e="$(upnp_uci -q get system.ntp.enabled 2>/dev/null)"
+		printf 'section\t%s\nenabled\t%s\n' "$had" "${e:--}" > "$DATA/ntp.before"
+	fi
+	upnp_uci -q get system.ntp >/dev/null 2>&1 || upnp_uci set system.ntp=timeserver
+	upnp_uci set system.ntp.enabled=1
+	for ip in $CLOCK_IPS; do
+		upnp_uci -q get system.ntp.server 2>/dev/null | tr ' ' '\n' | grep -qx "$ip" && continue
+		upnp_uci add_list "system.ntp.server=$ip"
+		printf 'added\t%s\n' "$ip" >> "$DATA/ntp.before"
+	done
+	upnp_uci commit system || die "could not save the time settings"
+	ntp_restart
+	logger -t matchwatch "time synchronisation switched on with $CLOCK_IPS as time servers" 2>/dev/null
+	echo "Time synchronisation is on, with two time servers given by address. The clock should be right within a minute or two; check again then."
+}
+cmd_clockundo() {
+	local k v
+	[ -s "$DATA/ntp.before" ] || die "MatchWatch has not changed the time settings"
+	while IFS="$TAB" read -r k v; do [ "$k" = added ] && upnp_uci -q del_list "system.ntp.server=$v"; done < "$DATA/ntp.before"
+	v="$(awk -F'\t' '$1 == "enabled" { print $2 }' "$DATA/ntp.before")"
+	case "$v" in -|"") upnp_uci -q delete system.ntp.enabled ;; *) upnp_uci set "system.ntp.enabled=$v" ;; esac
+	[ "$(awk -F'\t' '$1 == "section" { print $2 }' "$DATA/ntp.before")" = 0 ] && upnp_uci -q delete system.ntp
+	upnp_uci commit system || die "could not save the time settings"
+	rm -f "$DATA/ntp.before"
+	ntp_restart
+	logger -t matchwatch "time synchronisation settings put back as they were" 2>/dev/null
+	echo "The time settings are back as they were before MatchWatch changed them."
+}
+cmd_clock() { # nothing: check. fix | undo
+	case "$1" in fix) cmd_clockfix; return ;; undo) cmd_clockundo; return ;; esac
+	clock_check | awk -F'\t' 'NR == 1 { print "  " $2; print ""; next }
+		$1 == "fix" { print ""; print "  To switch time synchronisation on with time servers that need no lookup: matchwatch clock fix"; next }
+		$1 == "undo" { print "  To put the time settings back as they were: matchwatch clock undo"; next }
+		{ printf "  %-5s %s\n", ($1 == "warn" ? "CHECK" : $1), $2 }'
+}
+# From /etc/hotplug.d/ntp/60-matchwatch, which OpenWrt's time service runs when it sets the clock (step), when
+# its standing changes (stratum), every eleven minutes while set (periodic), and when it loses it (unsync).
+cmd_ntp() { # action stratum offset
+	mkdir -p "$RUN"
+	case "$1" in
+		stratum|periodic) [ "$(mm_num "$2")" -gt 0 ] && [ "$(mm_num "$2")" -lt 16 ] && echo "$(date +%s) $1 $2" > "$RUN/clock.ntp" ;;
+		unsync) rm -f "$RUN/clock.ntp" ;;
+		step)
+			echo "$(date +%s) step" > "$RUN/clock.ntp"
+			logger -t matchwatch "NTP set the router's clock (by ${3:-an unknown number of} seconds)" 2>/dev/null
+			# every time the engine holds jumped with it: start it afresh, but never in the middle of a match
+			svc_running || return 0
+			if grep -q '"sessions":\[\]' "$RUN/www/status.json" 2>/dev/null; then ( sleep 1; /etc/init.d/matchwatch restart ) >/dev/null 2>&1 &
+			else : > "$RUN/clock.restart"; fi ;;
+	esac
+	return 0
+}
+# At boot, NTP gets two minutes to set the clock before anything is timed by it. Only when the time service is
+# running and has not said yet: with it off or stuck, waiting would only delay MatchWatch.
+clock_wait() {
+	local n=0
+	[ -z "$CONF" ] && [ "$(up_s)" -lt 600 ] && [ "$(clock_local)" = waiting ] || return 0
+	logger -t matchwatch "waiting up to two minutes for NTP to set the router's clock" 2>/dev/null
+	while [ $n -lt 12 ] && [ ! -s "$RUN/clock.ntp" ]; do
+		echo "{\"ts\":0,\"starting\":1,\"clock\":1,\"sessions\":[],\"candidates\":0,\"flows\":0}" > "$RUN/www/status.json"
+		sleep 10; n=$((n + 1))
+	done
+	[ -s "$RUN/clock.ntp" ] || logger -t matchwatch "NTP had not set the clock after two minutes; starting anyway" 2>/dev/null
+}
+
 ports_check() {
 	local dv q qset bad=""
 	find_ifaces; qos_dev
@@ -3806,6 +3965,8 @@ cmd_doctor() {
 	done
 	echo "  Watching: ${DEVICE_IP:-every device on the LAN}"
 	if [ -f "$RUN/pid" ] && kill -0 "$(cat "$RUN/pid")" 2>/dev/null; then echo "  Service: running"; else echo "  Service: not running"; fi
+	clock_check | awk -F'\t' 'NR == 1 { print "  Clock:   " $2; next } $1 == "fix" { print "           To put it right: matchwatch clock fix"; next } $1 == "undo" { next }
+		{ printf "  %-8s %s\n", ($1 == "warn" ? "CHECK" : $1), $2 }'
 	if [ "$ok" = 1 ]; then
 		echo "  Listening for 5 seconds..."
 		# shellcheck disable=SC2086
@@ -3839,6 +4000,8 @@ matchwatch $VERSION - game server and connection judge
   matchwatch nat               what the router's side makes likely for your NAT type, and why
   matchwatch nat fix | unfix   switch UPnP on for your gaming device only (or put its settings back)
   matchwatch nat forward [port] | unforward
+  matchwatch clock             whether the router's clock is right and kept right (asks one outside clock)
+  matchwatch clock fix | undo  switch time synchronisation on with time servers that need no lookup (or put it back)
                                forward the game's own UDP port to your gaming device (or remove that forward)
   matchwatch device [<ip>|all] show the devices on your network and choose which one to watch
   matchwatch qos fix | unfix   add (or remove) QoSmate rules that put your gaming device's UDP in the top class
@@ -3894,6 +4057,7 @@ case "$1" in
 	_early) cmd_early "$2" "$3" ;;
 	_action) shift; cmd_action "$@" ;;
 	_migrate) cmd_migrate ;;
+	_ntp) cmd_ntp "$2" "$3" "$4" ;;
 	mark) cmd_mark ;;
 	qos) if [ "$2" = advice ]; then cmd_qosadvice; else cmd_qos "$2"; fi ;;
 	buffer) cmd_pbuf "$2" "$3" ;;
@@ -3919,6 +4083,7 @@ case "$1" in
 	doctor) cmd_doctor ;;
 	report) cmd_report ;;
 	nat) cmd_nat "$2" "$3" ;;
+	clock) cmd_clock "$2" ;;
 	clear-history) cmd_clear_history ;;
 	forget) cmd_forget "$2" "$3" ;;
 	share) shift; cmd_share "$@" ;;

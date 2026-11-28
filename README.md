@@ -48,7 +48,7 @@ Block a bad server or datacentre. Stay on places you draw on a map. Or let in on
 
 ### It checks the things that quietly ruin matches
 
-A NAT check that says why your NAT is not Open and can put it right in one press. A line test and a route trace with grades. A check that QoSmate is prioritising your game, and whether its speed limits look right.
+A NAT check that says why your NAT is not Open and can put it right in one press. A clock check that says whether the router's clock is right and kept right, and can switch time synchronisation on, with time servers that need no lookup, in one press. A line test and a route trace with grades. A check that QoSmate is prioritising your game, and whether its speed limits look right.
 
 ![Tools: checks with their results](docs/tools.png)
 
