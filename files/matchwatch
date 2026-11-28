@@ -7,12 +7,18 @@
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.47.6"
+VERSION="0.47.7"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
 SELF="${MW_SELF:-/usr/bin/matchwatch}"
 TAB="$(printf '\t')"
+
+# BusyBox awk, whatever /usr/bin/awk is (0.47.7). A package that needs gawk (banIP, for one) re-points
+# /usr/bin/awk at it on install, and this script, the engine and the reports are written and tested for
+# BusyBox awk. A function beats a command of the same name, and subshells and background jobs inherit it.
+# Off the router (MW_CONF set) the awk first on PATH is used, so the gawk sweep in the notes still works.
+if [ -z "$CONF" ] && busybox awk 'BEGIN { }' </dev/null >/dev/null 2>&1; then awk() { busybox awk "$@"; }; fi
 
 # ---- defaults (change them in LuCI: Services, MatchWatch, Settings; or with uci)
 DEVICE_IP=""
@@ -3731,7 +3737,7 @@ cmd_report() {
 	echo "== Router"
 	( . /etc/openwrt_release 2>/dev/null; echo "OpenWrt: ${DISTRIB_DESCRIPTION:-unknown} (${DISTRIB_TARGET:-?}, ${DISTRIB_ARCH:-?})" )
 	echo "Kernel: $(uname -r 2>/dev/null)"
-	echo "Shell tools: $(awk --help 2>&1 | head -n 1)"
+	echo "Shell tools: $(awk --help 2>&1 | head -n 1)   /usr/bin/awk is $(readlink -f /usr/bin/awk 2>/dev/null || echo unknown) (MatchWatch uses BusyBox awk either way)"
 	echo "tcpdump: $(tcpdump --version 2>&1 | head -n 1)"
 	echo "Packages by: $(pm_kind)   Firewall: $(fw_kind)   nft: $(have nft && echo yes || echo no)"
 	echo "Memory: $(awk '/MemTotal|MemAvailable/ { printf "%s %d MB  ", $1, $2 / 1024 }' /proc/meminfo 2>/dev/null)"

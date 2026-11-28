@@ -19,6 +19,7 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
 	[ -z "$R" ] && [ -x /etc/init.d/matchwatch ] && { /etc/init.d/matchwatch stop; /etc/init.d/matchwatch disable; }
 	[ -z "$R" ] && nft delete table inet matchwatch 2>/dev/null
 	rm -f "$R/usr/bin/matchwatch" "$R/usr/lib/matchwatch/analyze.awk" "$R/usr/lib/matchwatch/report.awk" "$R/usr/lib/matchwatch/public.html" "$R/usr/lib/matchwatch/config.uci" "$R/usr/lib/matchwatch/regions.list" "$R/usr/lib/matchwatch/geofeeds.list" "$R/usr/lib/matchwatch/countries.list" "$R/usr/lib/matchwatch/places.list" "$R/usr/lib/matchwatch/games.list" "$R/usr/lib/matchwatch/pb.oct" "$R/etc/init.d/matchwatch" "$R/usr/libexec/rpcd/luci.matchwatch" "$R/usr/share/luci/menu.d/luci-app-matchwatch.json" "$R/usr/share/rpcd/acl.d/luci-app-matchwatch.json" "$R/www/luci-static/resources/matchwatch/dashboard.js" "$R/www/luci-static/resources/matchwatch/dashboard.css" "$R/www/luci-static/resources/matchwatch/leaflet.js" "$R/www/luci-static/resources/matchwatch/leaflet.css" "$R/www/luci-static/resources/view/matchwatch/dashboard.js" "$R/www/luci-static/resources/view/matchwatch/settings.js"
+	rm -f "$R/lib/upgrade/keep.d/matchwatch"
 	rm -f "$R/usr/lib/matchwatch/index.html" "$R/usr/lib/matchwatch/config.default" "$R/www/cgi-bin/matchwatch-api" "$R/www/matchwatch/index.html" "$R/www/matchwatch/data" "$R/www/cgi-bin/matchwatch-mark"
 	rmdir "$R/usr/lib/matchwatch" "$R/www/matchwatch" "$R/www/luci-static/resources/matchwatch" "$R/www/luci-static/resources/view/matchwatch" 2>/dev/null
 	[ -z "$R" ] && luci_refresh
@@ -62,12 +63,18 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.47.6"
+VERSION="0.47.7"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
 SELF="${MW_SELF:-/usr/bin/matchwatch}"
 TAB="$(printf '\t')"
+
+# BusyBox awk, whatever /usr/bin/awk is (0.47.7). A package that needs gawk (banIP, for one) re-points
+# /usr/bin/awk at it on install, and this script, the engine and the reports are written and tested for
+# BusyBox awk. A function beats a command of the same name, and subshells and background jobs inherit it.
+# Off the router (MW_CONF set) the awk first on PATH is used, so the gawk sweep in the notes still works.
+if [ -z "$CONF" ] && busybox awk 'BEGIN { }' </dev/null >/dev/null 2>&1; then awk() { busybox awk "$@"; }; fi
 
 # ---- defaults (change them in LuCI: Services, MatchWatch, Settings; or with uci)
 DEVICE_IP=""
@@ -3786,7 +3793,7 @@ cmd_report() {
 	echo "== Router"
 	( . /etc/openwrt_release 2>/dev/null; echo "OpenWrt: ${DISTRIB_DESCRIPTION:-unknown} (${DISTRIB_TARGET:-?}, ${DISTRIB_ARCH:-?})" )
 	echo "Kernel: $(uname -r 2>/dev/null)"
-	echo "Shell tools: $(awk --help 2>&1 | head -n 1)"
+	echo "Shell tools: $(awk --help 2>&1 | head -n 1)   /usr/bin/awk is $(readlink -f /usr/bin/awk 2>/dev/null || echo unknown) (MatchWatch uses BusyBox awk either way)"
 	echo "tcpdump: $(tcpdump --version 2>&1 | head -n 1)"
 	echo "Packages by: $(pm_kind)   Firewall: $(fw_kind)   nft: $(have nft && echo yes || echo no)"
 	echo "Memory: $(awk '/MemTotal|MemAvailable/ { printf "%s %d MB  ", $1, $2 / 1024 }' /proc/meminfo 2>/dev/null)"
@@ -6127,7 +6134,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.47.6", reloading = false;
+var BUILT = "0.47.7", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -9609,6 +9616,37 @@ chmod 644 "$R/www/luci-static/resources/view/matchwatch/settings.js.new"
 mv -f "$R/www/luci-static/resources/view/matchwatch/settings.js.new" "$R/www/luci-static/resources/view/matchwatch/settings.js"
 
 rm -f "$R/usr/lib/matchwatch/index.html" "$R/usr/lib/matchwatch/config.default" "$R/www/cgi-bin/matchwatch-api"
+# a firmware upgrade keeps these: the program, its LuCI pages, its start links, the settings and the history
+mkdir -p "$R/lib/upgrade/keep.d"
+cat > "$R/lib/upgrade/keep.d/matchwatch.new" <<'MW_KEEP_END'
+/usr/bin/matchwatch
+/usr/lib/matchwatch/analyze.awk
+/usr/lib/matchwatch/report.awk
+/usr/lib/matchwatch/public.html
+/usr/lib/matchwatch/config.uci
+/usr/lib/matchwatch/regions.list
+/usr/lib/matchwatch/geofeeds.list
+/usr/lib/matchwatch/countries.list
+/usr/lib/matchwatch/places.list
+/usr/lib/matchwatch/games.list
+/usr/lib/matchwatch/pb.oct
+/etc/init.d/matchwatch
+/usr/libexec/rpcd/luci.matchwatch
+/usr/share/luci/menu.d/luci-app-matchwatch.json
+/usr/share/rpcd/acl.d/luci-app-matchwatch.json
+/www/luci-static/resources/matchwatch/dashboard.js
+/www/luci-static/resources/matchwatch/dashboard.css
+/www/luci-static/resources/matchwatch/leaflet.js
+/www/luci-static/resources/matchwatch/leaflet.css
+/www/luci-static/resources/view/matchwatch/dashboard.js
+/www/luci-static/resources/view/matchwatch/settings.js
+/etc/rc.d/S95matchwatch
+/etc/rc.d/K10matchwatch
+/etc/config/matchwatch
+/etc/matchwatch/
+MW_KEEP_END
+chmod 644 "$R/lib/upgrade/keep.d/matchwatch.new"
+mv -f "$R/lib/upgrade/keep.d/matchwatch.new" "$R/lib/upgrade/keep.d/matchwatch"
 if [ ! -f "$R/etc/config/matchwatch" ]; then
 	cp "$R/usr/lib/matchwatch/config.uci" "$R/etc/config/matchwatch"
 	echo "Created /etc/config/matchwatch"

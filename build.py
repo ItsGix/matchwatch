@@ -46,6 +46,13 @@ def quoted(paths):
 
 installed = [dst for _, dst, _ in items]
 make_dirs = sorted({os.path.dirname(dst) for dst in installed} | {"/etc/matchwatch", "/etc/config"})
+# what a firmware upgrade keeps (0.47.7), written to /lib/upgrade/keep.d/matchwatch: every installed file,
+# the init script's start and stop links, the settings and the history. Without it an upgrade kept the
+# history (/etc/sysupgrade.conf) and lost the program, its LuCI pages and its start at boot. Packages it
+# needs, tcpdump above all, are not files of ours: Attended Sysupgrade carries them over, a plain image
+# does not, and the service then says it cannot start because tcpdump is missing.
+KEEPD = "/lib/upgrade/keep.d/matchwatch"
+keep = installed + ["/etc/rc.d/S95matchwatch", "/etc/rc.d/K10matchwatch", "/etc/config/matchwatch", "/etc/matchwatch/"]
 
 head = r'''#!/bin/sh
 # matchwatch installer for OpenWrt. One file; contains everything, including the LuCI app.
@@ -68,6 +75,7 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
 	[ -z "$R" ] && [ -x /etc/init.d/matchwatch ] && { /etc/init.d/matchwatch stop; /etc/init.d/matchwatch disable; }
 	[ -z "$R" ] && nft delete table inet matchwatch 2>/dev/null
 	rm -f @INSTALLED@
+	rm -f "$R@KEEPD@"
 	rm -f @STALE@ @RUNTIME@
 	rmdir @DIRS@ 2>/dev/null
 	[ -z "$R" ] && luci_refresh
@@ -104,6 +112,13 @@ mkdir -p @MKDIRS@
 '''
 tail = r'''
 rm -f @STALE@
+# a firmware upgrade keeps these: the program, its LuCI pages, its start links, the settings and the history
+mkdir -p "$R/lib/upgrade/keep.d"
+cat > "$R@KEEPD@.new" <<'MW_KEEP_END'
+@KEEP@
+MW_KEEP_END
+chmod 644 "$R@KEEPD@.new"
+mv -f "$R@KEEPD@.new" "$R@KEEPD@"
 if [ ! -f "$R/etc/config/matchwatch" ]; then
 	cp "$R/usr/lib/matchwatch/config.uci" "$R/etc/config/matchwatch"
 	echo "Created /etc/config/matchwatch"
@@ -130,7 +145,8 @@ else
 fi
 '''
 fill = {"@INSTALLED@": quoted(installed), "@STALE@": quoted(stale), "@RUNTIME@": quoted(runtime),
-        "@DIRS@": quoted(our_dirs), "@MKDIRS@": quoted(make_dirs)}
+        "@DIRS@": quoted(our_dirs), "@MKDIRS@": quoted(make_dirs),
+        "@KEEPD@": KEEPD, "@KEEP@": "\n".join(keep)}
 for k, v in fill.items():
     head, tail = head.replace(k, v), tail.replace(k, v)
 

@@ -116,7 +116,7 @@ Open **Tools → Data and settings** and press **Check for an update**. If there
 - Nothing is checked or downloaded until you press the button, unless you switch on **Tell me when a new version is out** in Settings. Then the router looks once a day and tells you; it never installs by itself.
 - It refuses during a match, because updating restarts MatchWatch.
 - Over SSH: `matchwatch update` checks, `matchwatch update now` installs.
-- A firmware upgrade keeps history and settings but removes the program. Run the installer again.
+- A firmware upgrade keeps MatchWatch, its history and its settings (installs from 0.47.7 on; before that, run the installer again afterwards). It cannot keep tcpdump, which is a package: Attended Sysupgrade carries it over, a plain firmware image does not, and then run the installer again.
 
 ### Remove
 
