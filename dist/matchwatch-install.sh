@@ -63,7 +63,7 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.48.0"
+VERSION="0.48.1"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -3247,7 +3247,7 @@ cmd_action() { # action [arg] [days] [place] [name] : prints the result; a non-z
 		setdevice) [ -n "$arg" ] || die "no device given"; cmd_device "$arg" ;;
 		setdeviceall) cmd_device all ;;
 		doctor) cmd_doctor ;;
-	report) cmd_report ;;
+	report) cmd_report "$arg" ;;
 		regions) cmd_regions measure | head -n 6 ;;
 		testalert) cmd_testalert ;;
 		log) cmd_log ;;
@@ -3943,6 +3943,39 @@ report_mask() {
 		}
 		print out s }'
 }
+# What the page that asked for the report showed, set against the router's own view (0.48.1). A friend's page said
+# "not running" while the service ran, and the report alone could not say why: it only had the router's side.
+# The Report a problem button now sends "<the viewing device's clock>/<what the page showed>": 0 no data could
+# be read, 1 running, 2 starting, 3 stopped, 4 not running, 5 cannot start.
+report_page() {
+	local pt ps now sk a word
+	set -- $(echo "$1" | tr '/' ' ')
+	pt="$(mm_num "$1")"; ps="$(mm_num "$2")"; now="$(date +%s)"
+	[ "$pt" -gt 0 ] || return 0
+	sk=$((pt - now)); a="${sk#-}"
+	case "$ps" in 0) word="it could not read MatchWatch's data from the router" ;; 1) word="MatchWatch running" ;; 2) word="MatchWatch starting" ;; 3) word="MatchWatch stopped" ;; 4) word="MatchWatch not running" ;; 5) word="MatchWatch cannot start" ;; *) word="something unknown ($ps)" ;; esac
+	echo
+	echo "== The page that asked for this report"
+	echo "It showed: $word."
+	if [ "$a" -le 2 ]; then echo "The viewing device's clock agrees with the router's to within $a seconds."
+	else echo "The viewing device's clock is $a seconds $( [ "$sk" -gt 0 ] && echo ahead of || echo behind ) the router's."; fi
+	if svc_running; then
+		case "$ps" in
+			0) echo "MISMATCH: the service is running, but the page could read none of its data. LuCI gives a login its permissions when it logs in: log out of LuCI and in again. If that does not help, the files under /tmp/matchwatch/www are missing or unreadable." ;;
+			3|4|5)
+				echo "MISMATCH: the page said MatchWatch was not running while it was."
+				if [ "$a" -gt 20 ]; then echo "The clocks are over 20 seconds apart, which pages before 0.47.1 read as a dead service. This page's own check no longer does, but a browser can still be running an older copy of the page: reload it, or log out of LuCI and in again. Then run the Router clock check: if the router's clock is the one that is out, it can put it right."
+				else echo "The clocks are within 20 seconds of each other, so it is not that. The status file above shows what the page read: if it says stopped or starting, the service changed state after the page drew it; otherwise pass this report on as it is."; fi ;;
+			*) echo "The page and the router agree: running." ;;
+		esac
+	else
+		case "$ps" in
+			1|2) echo "MISMATCH: the page said MatchWatch was running or starting while it was not. The page may have read the status file a moment before the service ended; see why it stopped above, and the log lines at the end." ;;
+			*) echo "The page and the router agree: not running." ;;
+		esac
+	fi
+	return 0
+}
 cmd_report() {
 	local t rc w
 	{
@@ -3964,6 +3997,7 @@ cmd_report() {
 	[ -x /etc/init.d/matchwatch ] && echo "Starts with the router: $(/etc/init.d/matchwatch enabled 2>/dev/null && echo yes || echo no)"
 	echo "Status file: $(head -c 300 "$RUN/www/status.json" 2>/dev/null)"
 	[ -s "$RUN/fail" ] && echo "Why it last stopped by itself: $(head -n 1 "$RUN/fail")"
+	[ -n "$1" ] && report_page "$1"
 	have ubus && echo "procd: $(ubus call service list '{"name":"matchwatch"}' 2>/dev/null | tr -d '\n\t' | cut -c1-480)"
 	echo
 	echo "== Do the two awk files load on this router"
@@ -6310,7 +6344,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.48.0", reloading = false;
+var BUILT = "0.48.1", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -8088,8 +8122,20 @@ function pageTools() {
 		repCopy.addEventListener("click", function () { try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(repText).then(function () { toast("Copied."); }, repNo); else repNo(); } catch (e) { repNo(); } });
 		repSave.addEventListener("click", function () { saveText("matchwatch-report.txt", repText); });
 		repBtns.style.display = "none"; repBtns.appendChild(repCopy); repBtns.appendChild(repSave);
+		// the report also says what this page showed and how far this device's clock is from the router's (0.48.1),
+		// so a page that disagrees with the router can be explained from the report alone
+		var repBtn = h("button", { type: "button", cls: "solid", text: "Make the report" });
+		repBtn.addEventListener("click", function () {
+			var v = svcState(), st = D.st, code = !st ? 0 : st.why && v !== "on" ? 5 : v === "on" ? 1 : v === "starting" ? 2 : v === "stopped" ? 3 : 4;
+			repBtn.disabled = true; repBtn.textContent = "Working...";
+			api("report", Math.round(Date.now() / 1000) + "/" + code).then(function (j) {
+				repBtn.disabled = false; repBtn.textContent = "Make the report";
+				if (!j.ok) { toast(j.out || j.error || "That did not work.", true); return; }
+				repText = j.out || ""; repOut.show(repText); repBtns.style.display = "";
+			});
+		});
 		view.appendChild(tool("Report a problem", "Gathers what is needed to find a fault into one piece of text you can pass on: the self-check, the versions of the router's own tools, MatchWatch's settings, its files, and the last lines of its logs. Your internet address, your phone alert address and device names are left out, and game servers' addresses are shortened. It works when MatchWatch will not start, takes about ten seconds, and changes nothing. MatchWatch sends it nowhere: read it, then pass it on yourself.",
-			h("div", { cls: "actions" }, act("Make the report", "report", null, { solid: true, done: function (o) { repText = o || ""; repOut.show(repText); repBtns.style.display = ""; } })), repBtns, repOut));
+			h("div", { cls: "actions" }, repBtn), repBtns, repOut));
 
 		var lineOut = h("div"), lineBtn = h("button", { type: "button", cls: "solid", text: "Test my line" });
 		lineBtn.addEventListener("click", function () {
