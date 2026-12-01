@@ -142,6 +142,12 @@ elif sc in ("stuck","unstuck"):
         for j in range(6): out.append(line(T0+5+i*4+j*0.5,PC,3074,f"198.51.100.{20+i}",44998,60))
     if sc=="unstuck":
         stream(out,False,21,90,start=40,srv="203.0.113.9",sport=44998,jit=0.001); stream(out,True,60,90,start=40,srv="203.0.113.9",sport=44998)
+elif sc in ("tick64","tick128","tick128lost"):
+    # Faster servers than any seen on a real router (the rates usually quoted for Counter-Strike 2 and
+    # Valorant). Clean streams with a home line's jitter must not read as missing updates, where a late
+    # packet's gap is nearly two beats; and 2% really lost at 128 a second must still read as 2%.
+    hz=64 if sc=="tick64" else 128
+    stream(out,False,hz,300,jit=0.0004,loss=0.02 if sc=="tick128lost" else 0.0); stream(out,True,hz,300)
 elif sc=="short":
     stream(out,False,60,22); stream(out,True,60,22)
 out.sort()

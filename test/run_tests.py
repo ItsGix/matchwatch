@@ -22,7 +22,7 @@ SCENARIOS = {
     "good": [], "badserver": [], "clump": [], "badpc": [], "frag": [], "lobby": [], "noise": [], "fps": [],
     "handshake": [], "short": [], "move": [], "extras": [], "extraslost": [], "faster": [], "peers": [],
     "twomatches": [], "lobbyrough": [], "ending": [], "gamepause": [], "pcfreeze": [], "cadence": [],
-    "cadencelost": [], "windingdown": [],
+    "cadencelost": [], "windingdown": [], "tick64": [], "tick128": [], "tick128lost": [],
     "sweep": GAMES + ["-v", "GEOF=test/geo_sweep.tsv"],
     "bursts": GAMES,
     "stuck": GAMES + ["-v", "FCH=1"],
