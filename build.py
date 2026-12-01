@@ -167,6 +167,8 @@ out.append(tail)
 import re
 version = re.search(r'^VERSION="([0-9.]+)"$', open(f"{CORE}/matchwatch", encoding="utf-8").read(), re.M).group(1)
 assert f'var BUILT = "{version}"' in open(f"{LUCI_WWW}/luci-static/resources/matchwatch/dashboard.js", encoding="utf-8").read(), "BUILT in dashboard.js does not match VERSION"
+# the README's first lines name the version too, and went three releases stale before a reader noticed
+assert f"v{version} (pre-release)" in open("README.md", encoding="utf-8").read(), "the version at the top of README.md does not match VERSION"
 os.makedirs("dist", exist_ok=True)
 # newline="\n": on Windows the default would write CRLF, which the router's shell cannot run
 with open("dist/matchwatch-install.sh", "w", encoding="utf-8", newline="\n") as f:
