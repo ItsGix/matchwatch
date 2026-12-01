@@ -63,7 +63,7 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.48.1"
+VERSION="0.48.2"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -311,9 +311,10 @@ hop_loop() { # server-ip
 	while [ -d "$PD" ] && [ ! -f "$PD/stop" ]; do
 		for h in $list; do
 			( r="$(ping -c 1 -W 1 "${h#*:}" 2>/dev/null | sed -n 's/.*time=\([0-9.]*\).*/\1/p')"; [ -d "$PD" ] && echo "${h%%:*} ${h#*:} ${r:-x}" >> "$PD/hops.ping" ) &
+			sleep 0.3 2>/dev/null || sleep 1
 		done
 		wait
-		sleep 6
+		sleep 2
 	done
 }
 hop_sum() { # -> hops.json (one line) and hop.note
@@ -4696,7 +4697,7 @@ function second_end(sec,    f, kd, ku, dn, up, i, nd, ne, v) {
 			if (kindof(F_rport[f], F_rip[f]) == "game") rough_early(f, kd)
 		}
 		F_wsec[f]++
-		if (F_wsec[f] >= WIN) { window_end(f, "D"); window_end(f, "U"); F_wsec[f] = 0; if (F_active[f]) snap(f) }
+		if (F_wsec[f] >= WIN) { window_end(f, "D"); window_end(f, "U"); F_wsec[f] = 0; if (F_active[f]) { pause_off(f); snap(f) } }
 
 		if (F_active[f] && F_idle[f] >= ENDIDLE) END_list[++ne] = f
 		else if (!F_active[f] && F_idle[f] >= DROPIDLE) DROP_list[++nd] = f
@@ -4889,6 +4890,7 @@ function extras_out(k, n, ref,    i, j, acc, a2, best, bacc, m, ok, tsum, all) {
 function window_end(f, d,    k, n, n0, i, x, nom, base, late, lost, dly, gaps, frz, dev, devn, miss, rec, minr, rate, trans, wworst, stut, pj, reg, span) {
 	k = f SUBSEP d
 	n = W_n[k] + 0; n0 = n
+	GP[f, d] = 0; for (i = 1; i <= n; i++) if (W_iv[k, i] >= 500) { GP[f, d] = 1; break }
 	rate = n / WIN
 	minr = (d == "D") ? MINDN : MINUP
 	nom = (n >= 3) ? median_iv(k, n) : 0
@@ -5024,24 +5026,43 @@ function snap(f,    i, d, k, di) {
 	i = (SN_n[f]++) % 9; SN_t[f, i] = cursec
 	for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; k = f SUBSEP d; SN_ticks[f, i, d] = S_ticks[k] + 0; SN_late[f, i, d] = S_late[k] + 0; SN_lost[f, i, d] = S_lost[k] + 0; SN_dly[f, i, d] = S_dly[k] + 0; SN_gaps[f, i, d] = S_gaps[k] + 0; SN_frz[f, i, d] = S_frz[k] + 0; SN_stut[f, i, d] = S_stut[k] + 0; SN_dev[f, i, d] = S_dev[k] + 0; SN_devn[f, i, d] = S_devn[k] + 0; SN_win[f, i, d] = S_win[k] + 0; SN_bad[f, i, d] = S_bad[k] + 0; SN_worst[f, i, d] = S_worst[k] + 0; SN_rn[f, i, d] = S_rn[k] + 0; SN_extra[f, i, d] = S_extra[k] + 0 }
 }
+function snap_load(f, b,    d, k, di) {
+	for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; k = f SUBSEP d; S_ticks[k] = SN_ticks[f, b, d]; S_late[k] = SN_late[f, b, d]; S_lost[k] = SN_lost[f, b, d]; S_dly[k] = SN_dly[f, b, d]; S_gaps[k] = SN_gaps[f, b, d]; S_frz[k] = SN_frz[f, b, d]; S_stut[k] = SN_stut[f, b, d]; S_dev[k] = SN_dev[f, b, d]; S_devn[k] = SN_devn[f, b, d]; S_win[k] = SN_win[f, b, d]; S_bad[k] = SN_bad[f, b, d]; S_worst[k] = SN_worst[f, b, d]; S_rn[k] = SN_rn[f, b, d]; S_extra[k] = SN_extra[f, b, d] }
+}
+# The game pausing is nobody's fault (0.48.2). An audit of sixty of the owner's matches against their own
+# per-second timelines found the same shape again and again where a match ends or a round changes: the
+# server drops to a quarter of its rate for a second or two, then server and PC both fall silent for one
+# to two seconds, then the quarter rate again. The PC stops sending because the game has stopped, which no
+# fault on the line, the route or the server can make it do: a stalled server or a dead line leaves the PC
+# sending. Scored as it came, that shape cost one clean match 22 points for "7 freezes", and gave the PC
+# "pauses" in most matches. So a window in which both directions have a gap of half a second or more is a
+# pause in the game: it, the window before it and the one after are not scored, for either side.
+function pause_off(f,    n, b) {
+	n = SN_n[f] + 0
+	if (F_pskip[f] == 1) { F_pskip[f] = 0; if (n >= 1) snap_load(f, (n - 1) % 9); return }
+	if (!(GP[f, "D"] && GP[f, "U"])) return
+	F_gpause[f]++; F_pskip[f] = 1
+	if (n >= 2) snap_load(f, (n - 2) % 9)
+	else if (n == 1) snap_load(f, 0)
+}
 function tail_off(f,    i, b, bt, d, k, di, cut) {
 	F_tailcut[f] = 0
 	if (!(F_movet[f] > 0) || F_last[f] - F_movet[f] > 30) return
 	cut = F_movet[f] - 10; b = -1; bt = 0
 	for (i = 0; i < 9; i++) if (((f, i) in SN_t) && SN_t[f, i] <= cut && SN_t[f, i] > bt) { b = i; bt = SN_t[f, i] }
 	if (b < 0 || SN_win[f, b, "D"] < 6) return
-	for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; k = f SUBSEP d; S_ticks[k] = SN_ticks[f, b, d]; S_late[k] = SN_late[f, b, d]; S_lost[k] = SN_lost[f, b, d]; S_dly[k] = SN_dly[f, b, d]; S_gaps[k] = SN_gaps[f, b, d]; S_frz[k] = SN_frz[f, b, d]; S_stut[k] = SN_stut[f, b, d]; S_dev[k] = SN_dev[f, b, d]; S_devn[k] = SN_devn[f, b, d]; S_win[k] = SN_win[f, b, d]; S_bad[k] = SN_bad[f, b, d]; S_worst[k] = SN_worst[f, b, d]; S_rn[k] = SN_rn[f, b, d]; S_extra[k] = SN_extra[f, b, d] }
+	snap_load(f, b)
 	F_tailcut[f] = int(F_last[f] - bt)
 	print "TAIL " F_sid[f] " the last " F_tailcut[f] " s not scored: the match ended and the game moved on"
 }
 function snap_wipe(f,    i, d, di) {
 	for (i = 0; i < 9; i++) { delete SN_t[f, i]; for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; delete SN_ticks[f, i, d]; delete SN_late[f, i, d]; delete SN_lost[f, i, d]; delete SN_dly[f, i, d]; delete SN_gaps[f, i, d]; delete SN_frz[f, i, d]; delete SN_stut[f, i, d]; delete SN_dev[f, i, d]; delete SN_devn[f, i, d]; delete SN_win[f, i, d]; delete SN_bad[f, i, d]; delete SN_worst[f, i, d]; delete SN_rn[f, i, d]; delete SN_extra[f, i, d] } }
-	delete SN_n[f]; delete F_movet[f]; delete F_tailcut[f]
+	delete SN_n[f]; delete F_movet[f]; delete F_tailcut[f]; delete F_gpause[f]; delete F_pskip[f]; delete GP[f, "D"]; delete GP[f, "U"]
 }
 
 function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel, dlate, dlost, dclump, dfrz, dstut, dbad, p10,
 		uhz, unom, ujit, ujrel, ustall, uhitch, upp, s_srv, s_route, s_line, s_pc, s_lan, overall, rating, reliable,
-		wsum, w, i, kk, mk, msum, dj, df, trl, code, vtext, farkind, route_ign, s_route_shown, s_pc_shown, pc_low, loc, rep, out, ip, when, note, avg, sumfile, wan_avg,
+		wsum, w, i, kk, mk, msum, dj, df, trl, code, vtext, farkind, route_ign, s_route_shown, line_ign, s_line_shown, s_pc_shown, pc_low, loc, rep, out, ip, when, note, avg, sumfile, wan_avg,
 		y_srv, y_route, y_line, y_pc) {
 	kd = f SUBSEP "D"; ku = f SUBSEP "U"
 	ip = F_rip[f]
@@ -5150,6 +5171,12 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	# probe (servers rate-limit and deprioritise probe replies) must not drag scores down
 	route_ign = 0; s_route_shown = s_route
 	if (s_route != "-" && s_srv >= 80 && s_route < s_srv) { route_ign = 1; s_route = "-" }
+	# The same for the line (0.48.2): every update of the match crossed it, so when they arrived cleanly a
+	# rougher ping to the provider's first hop is the pings, not the line. Seen: a firewall package on the
+	# owner's router limiting ping replies to 25 a second, read as 1 to 2% "loss to your provider" in
+	# fourteen matches that had lost nothing.
+	line_ign = 0; s_line_shown = s_line
+	if (s_line != "-" && s_srv >= 80 && s_line < s_srv) { line_ign = 1; s_line = "-" }
 
 	# --- overall
 	wsum = 0; overall = 0
@@ -5200,6 +5227,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	}
 	if (code != "pc" && code != "short" && pc_low) vtext = vtext " Your PC also sent unevenly."
 
+	s_line = s_line_shown
 	loc = ""
 	if (PS["city"] != "") loc = PS["city"]
 	if (PS["cc"] != "") loc = (loc != "" ? loc ", " : "") PS["cc"]
@@ -5231,7 +5259,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 		else rep = rep sprintf("  Ping                 %.1f ms typical, %.1f ms worst 5%%, jitter %.2f ms, loss %.1f%%\n", PS["far_med"], PS["far_p95"], PS["far_jit"], PS["far_loss"])
 	}
 	if (PS["hops"] != "") rep = rep "  Hops                 " PS["hops"] "\n"
-	rep = rep "YOUR LINE       " (s_line == "-" ? "n/a  (first ISP hop does not answer ping)" : s_line "/100  " grade(s_line)) "\n"
+	rep = rep "YOUR LINE       " (s_line == "-" ? "n/a  (first ISP hop does not answer ping)" : s_line "/100  " grade(s_line) (line_ign ? "  (not counted: game traffic itself arrived cleanly)" : "")) "\n"
 	if (s_line != "-") rep = rep sprintf("  First ISP hop        %s: %.1f ms typical, jitter %.2f ms, loss %.1f%%\n", PS["near_ip"], PS["near_med"], PS["near_jit"], PS["near_loss"])
 	if (wan_avg != "-") rep = rep sprintf("  Other traffic        average %.1f Mbit/s down, peak %.1f down / %.1f up\n", wan_avg, F_wpk[f], F_wupk[f])
 	rep = rep "YOUR PC         " (s_pc == "-" ? "n/a" : s_pc "/100  " grade(s_pc) (PCSCORE == 0 ? "  (not counted: PC_SCORE=0)" : "")) "\n"
@@ -5286,7 +5314,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 		dj = dj ",\"lanping\":" jn2(PS["lan_med"]) ",\"lanjit\":" jn2(PS["lan_jit"]) ",\"lanloss\":" jn2(PS["lan_loss"])
 		dj = dj ",\"wanavg\":" jn2(wan_avg) ",\"wanpeak\":" jn2(F_wpk[f] + 0) ",\"wanuppeak\":" jn2(F_wupk[f] + 0) ",\"hops\":" js(PS["hops"])
 		dj = dj ",\"s_server\":" jn2(s_srv) ",\"s_route\":" jn2(s_route) ",\"s_line\":" jn2(s_line) ",\"s_pc\":" jn2(s_pc) ",\"overall\":" overall ",\"rating\":" rating
-		dj = dj ",\"counted\":" reliable ",\"route_ign\":" (route_ign + 0) ",\"pc_counted\":" (PCSCORE != 0 ? 1 : 0) ",\"code\":" js(code) ",\"verdict\":" js(vtext) ",\"qos\":" js(PS["qos_state"])
+		dj = dj ",\"counted\":" reliable ",\"route_ign\":" (route_ign + 0) ",\"line_ign\":" (line_ign + 0) ",\"pc_counted\":" (PCSCORE != 0 ? 1 : 0) ",\"code\":" js(code) ",\"verdict\":" js(vtext) ",\"qos\":" js(PS["qos_state"])
 		dj = dj ",\"why\":{\"server\":" js(y_srv) ",\"route\":" js(y_route) ",\"line\":" js(y_line) ",\"pc\":" js(y_pc) "}"
 		PBL = -1; for (i = 0; i <= 40; i++) if ((S_pb[kd, i] + 0) > 0) PBL = i
 		if (S_extra[kd] + 0 > 0) dj = dj ",\"extra\":" (S_extra[kd] + 0)
@@ -5294,6 +5322,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 		if (PBJ != "") dj = dj ",\"pbuf\":" PBJ
 		if (F_moved[f] > 0) dj = dj ",\"moved\":" (F_moved[f] + 0)
 		if (F_tailcut[f] > 0) dj = dj ",\"tailcut\":" (F_tailcut[f] + 0)
+		if (F_gpause[f] > 0) dj = dj ",\"gpause\":" (F_gpause[f] + 0)
 		if (QM != "") dj = dj ",\"qm\":" QM
 		if (PS["outside"] != "") dj = dj ",\"outside\":" js(PS["outside"])
 		if (HOPJ != "") dj = dj ",\"hopstats\":" HOPJ
@@ -6344,7 +6373,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.48.1", reloading = false;
+var BUILT = "0.48.2", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -7226,7 +7255,7 @@ function gradeBox(g, text) { return h("div", { cls: "grade " + gradeCls(g) }, h(
 // ---------- one match in full
 function chain(m) {
 	var why = m.why || {}, whys = [why.pc, why.line, why.route, why.server];
-	var parts = [["Your PC", m.s_pc, m.pc_counted === 0 ? "Shown, not counted" : null], ["Your line", m.s_line, null], ["Route", m.s_route, m.route_ign ? "Shown, not counted" : null], ["Server", m.s_server, null]];
+	var parts = [["Your PC", m.s_pc, m.pc_counted === 0 ? "Shown, not counted" : null], ["Your line", m.s_line, m.line_ign ? "Shown, not counted" : null], ["Route", m.s_route, m.route_ign ? "Shown, not counted" : null], ["Server", m.s_server, null]];
 	var min = null; parts.forEach(function (p) { if (p[1] != null && !p[2] && (min == null || p[1] < min)) min = p[1]; });
 	var c = h("div", { cls: "chain" });
 	parts.forEach(function (p, i) {

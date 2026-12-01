@@ -105,6 +105,18 @@ elif sc=="ending":
     # The ending must not be scored: no freezes, and "tailcut" in the detail.
     stream(out,False,21,305,jit=0.001,per_tick=2,freezes=[(300+i*0.7,0.15) for i in range(6)])
     stream(out,False,21,12,jit=0.001,per_tick=2,start=305.5,srv="203.0.113.9"); stream(out,True,60,318)
+elif sc=="gamepause":
+    # a clean ten-minute match in which the game pauses twice, as it does when a round changes or the match
+    # ends: the server at a quarter of its rate for two seconds, both sides silent for a second and a half,
+    # the quarter rate again. Nothing is at fault, so no freezes, no pauses for the PC, and "gpause":2.
+    fz=[]; st=[]
+    for t0 in (200,400):
+        fz += [(t0+i*0.19,0.15) for i in range(10)] + [(t0+1.9,1.5)] + [(t0+3.4+i*0.19,0.15) for i in range(8)]
+        st += [(t0+1.9,1.5)]
+    stream(out,False,21,600,jit=0.001,per_tick=2,freezes=fz); stream(out,True,60,600,stalls=st)
+elif sc=="pcfreeze":
+    # the PC really stops sending for a second while the server carries on: that is the PC, and must still count
+    stream(out,False,21,300,jit=0.001,per_tick=2); stream(out,True,60,300,stalls=[(100,1.0),(200,1.2)])
 elif sc=="short":
     stream(out,False,60,22); stream(out,True,60,22)
 out.sort()
