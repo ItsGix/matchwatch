@@ -1,6 +1,6 @@
 # MatchWatch
 
-**Tells you why a match felt bad, from your OpenWrt router. v0.48.6 (pre-release)**
+**Tells you why a match felt bad, from your OpenWrt router. v0.48.7 (pre-release)**
 
 ![A match report: the verdict, four scores and the whole match on one chart](docs/match-report.png)
 
@@ -638,7 +638,7 @@ What leaves your router, and when:
 |---|---|---|
 | A game server's IP address | ip-api.com, to find where the server is | Each new server. "Look up where servers are" in Settings turns it off (staying and the lobby check need it on) |
 | A city name | Open-Meteo, to place it on the map | When you stay on a city not in the regions table, and for cities in a hosting company's list |
-| A request for a hosting company's address list | That company (Vultr) | When you start staying, then weekly |
+| A request for a hosting company's address list | That company (Vultr, Google Cloud) | When you start staying, then weekly |
 | A request for one small version file, then the installer | This repository on GitHub | When you press Check for an update or Update now. Once a day too, if you switched on the update notice |
 | A request for OpenWrt packages | OpenWrt's package servers | Only when you press a button that installs something (UPnP, what the ping buffer needs) |
 | Requests for map pictures, from your browser | OpenStreetMap's tile servers | While the map is on screen |
@@ -658,7 +658,7 @@ Updating downloads the installer and runs it as root, exactly as installing by h
 - A server that sends at changing intervals is judged against a single beat and can score worse than it plays.
 - With the ping buffer on, a match is scored as your device received it, after the buffer.
 - Scores were first calibrated from simulated traffic. Expect the thresholds to need tuning against real matches.
-- Up-front refusal of whole regions covers only hosts with a published address list: today that is Vultr.
+- Up-front refusal of whole regions covers only hosts with a published address list: today that is Vultr, and Google Cloud on Call of Duty's own ports, where the game measures its ping to each region.
 - Tested on one router and mostly one game. [`CLAUDE.md`](CLAUDE.md) keeps the current list of what has and has not been proven there.
 
 ## For developers

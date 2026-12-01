@@ -63,7 +63,7 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.48.6"
+VERSION="0.48.7"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -594,7 +594,8 @@ nft_ready() {
 	t="$(nft list table inet matchwatch 2>/dev/null)"
 	if [ -n "$t" ]; then
 		echo "$t" | grep -q 'flags interval,timeout\|flags interval, timeout' || ok=0
-		echo "$t" | grep -q 'set away' || ok=0
+		echo "$t" | grep -q 'set away ' || ok=0
+		echo "$t" | grep -q 'set awayq ' || ok=0
 		echo "$t" | grep -q 'set allowed' || ok=0
 		echo "$t" | grep -q 'set okay' || ok=0
 		if [ -n "$DEVICE_IP" ]; then echo "$t" | grep -q "ip saddr $DEVICE_IP udp dport @hold_ports" || ok=0; fi
@@ -608,10 +609,13 @@ nft_ready() {
 	# away: whole ranges outside the places being stayed on. Only the gaming device's UDP is refused, so
 	# web sites and other devices that happen to use the same hosting company are untouched.
 	{
-		printf 'table inet matchwatch {\n\tset blocked {\n\t\ttype ipv4_addr\n\t\tflags interval, timeout\n\t}\n\tset away {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset allowed {\n\t\ttype ipv4_addr\n\t}\n\tset hold_ports {\n\t\ttype inet_service\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset okay {\n\t\ttype ipv4_addr\n\t}\n'
+		printf 'table inet matchwatch {\n\tset blocked {\n\t\ttype ipv4_addr\n\t\tflags interval, timeout\n\t}\n\tset away {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset awayq {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset awayq_ports {\n\t\ttype inet_service\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset allowed {\n\t\ttype ipv4_addr\n\t}\n\tset hold_ports {\n\t\ttype inet_service\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset okay {\n\t\ttype ipv4_addr\n\t}\n'
 		# allowed comes first: a server the owner let through is never refused by the two sets below
 		printf '\tchain forward {\n\t\ttype filter hook forward priority -5; policy accept;\n\t\tip daddr @allowed accept\n\t\tip saddr @allowed accept\n\t\tip daddr @blocked counter drop\n\t\tip saddr @blocked counter drop\n'
 		[ -n "$DEVICE_IP" ] && printf '\t\tip saddr %s ip daddr @away meta l4proto udp counter drop\n\t\tip daddr %s ip saddr @away meta l4proto udp counter drop\n' "$DEVICE_IP" "$DEVICE_IP"
+		# awayq: hosts where a game only measures its ping (0.48.7). Refused on the game's own server ports and
+		# nothing else, so web sites and other services on the same host are left alone
+		[ -n "$DEVICE_IP" ] && printf '\t\tip saddr %s ip daddr @awayq udp dport @awayq_ports counter drop\n' "$DEVICE_IP"
 		# strict games: the device's packets to a held port go nowhere until the server has a verdict
 		[ -n "$DEVICE_IP" ] && printf '\t\tip saddr %s udp dport @hold_ports ip daddr != @okay counter drop\n' "$DEVICE_IP"
 		printf '\t}\n}\n'
@@ -870,24 +874,27 @@ regions_stale() { # true when there is no measurement, or it is over six hours o
 # companies publish which of their address ranges is in which city (a "geofeed", RFC 8805). With those
 # lists every range outside the pool can be refused before the game ever tries it.
 # Only the gaming device's UDP is refused, and a range whose place cannot be worked out is left alone.
-feed_list() { cat "$LIB/geofeeds.list" "$DATA/geofeeds.local" 2>/dev/null | awk -F'|' '!/^#/ && $2 ~ /^https?:\/\/[A-Za-z0-9.\/?=_&%-]+$/ { gsub(/[^A-Za-z0-9 .-]/, "", $1); gsub(/[^A-Za-z0-9 .,:-]/, "", $3); print $1 "|" $2 "|" $3 }'; }
+feed_list() { cat "$LIB/geofeeds.list" "$DATA/geofeeds.local" 2>/dev/null | awk -F'|' '!/^#/ && $2 ~ /^https?:\/\/[A-Za-z0-9.\/?=_&%-]+$/ { gsub(/[^A-Za-z0-9 .-]/, "", $1); gsub(/[^A-Za-z0-9 .,:-]/, "", $3); print $1 "|" $2 "|" $3 "|" ($4 ~ /^[0-9]+-[0-9]+$/ ? $4 : "") }'; }
 ranges_fetch() { # [force] : refresh the list of ranges when it is missing or over a week old. A failed download keeps the old one
-	local name url games tmp="$RUN/ranges.$$" age=999999999
+	local name url games ports sig tmp="$RUN/ranges.$$" age=999999999
 	[ -s "$DATA/ranges.cache" ] && age=$(( $(date +%s) - $(date -r "$DATA/ranges.cache" +%s 2>/dev/null || echo 0) ))
+	# a list added or changed since the ranges were last fetched (an update brought one) is fetched at once
+	sig="$(feed_list | md5sum 2>/dev/null | cut -c1-16)"
+	[ "$sig" = "$(cat "$DATA/ranges.sig" 2>/dev/null)" ] || age=999999999
 	if [ "$age" -ge 604800 ] || [ "$1" = force ]; then
 		mkdir -p "$RUN"; : > "$tmp"
-		feed_list | while IFS="|" read -r name url games; do
-			fetch "$url" | awk -F',' -v h="$name" '
+		feed_list | while IFS="|" read -r name url games ports; do
+			fetch "$url" | awk -F',' -v h="$name" -v pt="$ports" '
 				/^#/ { next }
 				$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/[0-9]+$/ && $2 ~ /^[A-Z][A-Z]$/ {
 					split($1, a, "/"); split(a[1], o, ".")
 					if (a[2] + 0 < 12 || a[2] + 0 > 32) next          # nothing wider than a /12 is ever taken from a list
 					if (o[1] == 10 || o[1] == 127 || o[1] == 0 || o[1] >= 224 || (o[1] == 172 && o[2] >= 16 && o[2] <= 31) || (o[1] == 192 && o[2] == 168) || (o[1] == 169 && o[2] == 254) || (o[1] == 100 && o[2] >= 64 && o[2] <= 127)) next
 					c = $4; gsub(/[^A-Za-z .-]/, "", c)
-					printf "%s\t%s\t%s\t%s\n", $1, $2, c, h
+					printf "%s\t%s\t%s\t%s\t%s\n", $1, $2, c, h, pt
 				}' >> "$tmp"
 		done
-		[ -s "$tmp" ] && head -n 20000 "$tmp" > "$DATA/ranges.cache.tmp" && mv -f "$DATA/ranges.cache.tmp" "$DATA/ranges.cache"
+		[ -s "$tmp" ] && head -n 20000 "$tmp" > "$DATA/ranges.cache.tmp" && mv -f "$DATA/ranges.cache.tmp" "$DATA/ranges.cache" && echo "$sig" > "$DATA/ranges.sig"
 		rm -f "$tmp"
 	fi
 	[ -s "$DATA/ranges.cache" ]
@@ -944,9 +951,10 @@ ranges_outside() { # addresses of matches in progress -> the ranges that lie out
 			if (!out) next
 			split($1, pr, "/"); base = ipn(pr[1]); size = 2 ^ (32 - pr[2])
 			for (i = 1; i <= nl; i++) { v = ipn(L[i]); if (v >= base && v < base + size) next }   # never cut off a match in progress
-			print $1
+			print $1 "\t" $5
 		}' "$DATA/stay" "$DATA/cities.cache" "$DATA/ranges.cache"
 }
+away_flush() { nft flush set inet matchwatch away 2>/dev/null; nft flush set inet matchwatch awayq 2>/dev/null; nft flush set inet matchwatch awayq_ports 2>/dev/null; }
 stay_ranges() { # fill, or empty, the set of whole ranges. The first run looks cities up, so it is always started in the background
 	local live n=0 f="$RUN/away.$$"
 	RANGES_RUNNING=1
@@ -962,26 +970,33 @@ stay_ranges_run() {
 	local live n=0 f="$RUN/away.$$" refuse=1
 	nft_ready || return 1
 	if ! staying; then
-		nft flush set inet matchwatch away 2>/dev/null; rm -f "$RUN/away.count" "$RUN/www/coverage.json" "$RUN/coverage.sug"; export_json; return 0
+		away_flush; rm -f "$RUN/away.count" "$RUN/www/coverage.json" "$RUN/coverage.sug"; export_json; return 0
 	fi
 	touch "$DATA/stay" "$DATA/regions.tsv"
 	[ "$STAY_RANGES" = 1 ] && [ -n "$DEVICE_IP" ] || refuse=0
-	if ! ranges_fetch; then nft flush set inet matchwatch away 2>/dev/null; rm -f "$RUN/away.count" "$RUN/www/coverage.json"; export_json; return 1; fi
+	if ! ranges_fetch; then away_flush; rm -f "$RUN/away.count" "$RUN/www/coverage.json"; export_json; return 1; fi
 	ranges_cities
 	if [ "$refuse" = 1 ]; then
 		live="$(grep -o '"ip":"[0-9.]*"' "$RUN/www/status.json" 2>/dev/null | sed 's/"ip":"//; s/"//' | tr '\n' ' ')"
-		ranges_outside "$live" > "$f.list"
-		n="$(cnt "$f.list")"
+		ranges_outside "$live" > "$f.all"
+		awk -F'\t' '$2 == "" { print $1 }' "$f.all" > "$f.list"
+		awk -F'\t' '$2 != "" { print $1 }' "$f.all" > "$f.q"
+		awk -F'\t' '$2 != "" && !s[$2]++ { print $2 }' "$f.all" > "$f.qp"
+		n="$(cnt "$f.list")"; nq="$(cnt "$f.q")"
 		{
-			echo "flush set inet matchwatch away"
+			echo "flush set inet matchwatch away"; echo "flush set inet matchwatch awayq"; echo "flush set inet matchwatch awayq_ports"
 			if [ "$n" -gt 0 ]; then printf 'add element inet matchwatch away { '; tr '\n' ',' < "$f.list" | sed 's/,$//'; echo ' }'; fi
+			if [ "$nq" -gt 0 ]; then
+				printf 'add element inet matchwatch awayq { '; tr '\n' ',' < "$f.q" | sed 's/,$//'; echo ' }'
+				printf 'add element inet matchwatch awayq_ports { '; tr '\n' ',' < "$f.qp" | sed 's/,$//'; echo ' }'
+			fi
 		} > "$f"
-		nft -f "$f" 2>/dev/null || n=0
-		rm -f "$f" "$f.list"
+		nft -f "$f" 2>/dev/null || { n=0; nq=0; }
+		rm -f "$f" "$f.list" "$f.all" "$f.q" "$f.qp"
 		echo "$n" > "$RUN/away.count"
-		logger -t matchwatch "Turning away $n whole address range(s) outside what you let in, for the gaming device's game traffic" 2>/dev/null
+		logger -t matchwatch "Turning away $n whole address range(s) outside what you let in, for the gaming device's game traffic$( [ "$nq" -gt 0 ] && echo ", and $nq more on the game's own ports only, where it measures its ping" )" 2>/dev/null
 	else
-		nft flush set inet matchwatch away 2>/dev/null; rm -f "$RUN/away.count"
+		away_flush; rm -f "$RUN/away.count"
 	fi
 	ranges_cover "$n" "$refuse"
 	export_json
@@ -990,7 +1005,7 @@ stay_ranges_run() {
 # hosts on the list, and the player should be told, with the nearest places that do have servers.
 ranges_cover() { # ranges-refused refusing(1|0) -> coverage.json for the Servers page, and the suggestions the Add buttons use
 	local hosts
-	hosts="$(feed_list | awk -F'|' '{ printf "%s%s%s", (NR > 1 ? ", " : ""), $1, ($3 != "" ? " (" $3 ")" : "") }')"
+	hosts="$(feed_list | awk -F'|' '$4 == "" { printf "%s%s%s", (n++ ? ", " : ""), $1, ($3 != "" ? " (" $3 ")" : "") }')"
 	mkdir -p "$RUN/www"; touch "$DATA/cities.cache" "$LIB/countries.list" 2>/dev/null
 	awk -F'\t' -v SUG="$RUN/coverage.sug" -v HOSTS="$hosts" -v REF="${1:-0}" -v ON="${2:-0}" '
 		function d2(la1, lo1, la2, lo2,   x, x2, cs, dy, dx) {
@@ -1003,6 +1018,7 @@ ranges_cover() { # ranges-refused refusing(1|0) -> coverage.json for the Servers
 		FILENAME == ARGV[1] { if (NF >= 4) { n++; for (i = 1; i <= 5; i++) SP[n, i] = $i } next }
 		FILENAME == ARGV[2] { if ($2 != "-") { CLA[$1] = $2; CLO[$1] = $3 } next }
 		FILENAME == ARGV[3] { if (split($0, c, "|") == 3 && $0 !~ /^#/) { KLA[c[1]] = c[2]; KLO[c[1]] = c[3] } next }
+		$5 != "" { next }       # a host a game only measures its ping to: no matches are played there
 		{
 			known++; cc = $2; key = $3 "|" cc
 			if (!(key in SEEN)) { SEEN[key] = 1; CITY[++nc] = key }
@@ -1051,9 +1067,9 @@ cmd_stay_suggest() { # n : add one of the suggested places with servers to the p
 cmd_ranges() { # (nothing) = what is known | refresh
 	touch "$DATA/ranges.cache"
 	if [ "$1" = refresh ]; then ranges_fetch force || die "the lists could not be downloaded"; staying && stay_ranges; fi
-	if [ "$1" = list ]; then staying || die "you are not staying on places and have no ping range, so nothing is turned away"; touch "$DATA/cities.cache"; ranges_outside ""; return 0; fi
+	if [ "$1" = list ]; then staying || die "you are not staying on places and have no ping range, so nothing is turned away"; touch "$DATA/cities.cache"; ranges_outside "" | awk -F'\t' '{ print $1 ($2 != "" ? "  (ports " $2 " only)" : "") }'; return 0; fi
 	echo "Lists of address ranges by city, from hosting companies:"
-	feed_list | awk -F'|' '{ printf "  %s%s  %s\n", $1, ($3 != "" ? " (" $3 ")" : ""), $2 }'
+	feed_list | awk -F'|' '{ printf "  %s%s  %s%s\n", $1, ($3 != "" ? " (" $3 ")" : ""), $2, ($4 != "" ? "  [server ports " $4 " only]" : "") }'
 	echo "Ranges known: $(cnt "$DATA/ranges.cache")$(awk -F'\t' '{ c[$4]++ } END { for (h in c) printf "  (%s: %d)", h, c[h] }' "$DATA/ranges.cache")"
 	echo "Turned away now for the gaming device: $(cat "$RUN/away.count" 2>/dev/null | head -n 1 | grep '^[0-9][0-9]*$' || echo 0)"
 	[ -n "$DEVICE_IP" ] || echo "No device is chosen to watch, so whole ranges are not turned away. Choose one in Settings."
@@ -1090,7 +1106,7 @@ stay_off() {
 	awk -F'\t' '$4 != "stay"' "$DATA/blocklist" > "$DATA/blocklist.tmp" && mv -f "$DATA/blocklist.tmp" "$DATA/blocklist"
 	rm -f "$DATA/stay"
 	hold_apply
-	nft flush set inet matchwatch away 2>/dev/null; rm -f "$RUN/away.count" "$RUN/www/coverage.json" "$RUN/coverage.sug"
+	away_flush; rm -f "$RUN/away.count" "$RUN/www/coverage.json" "$RUN/coverage.sug"
 	export_json
 }
 stay_vars() { # awk variable naming the file of places being kept to (nothing when stay mode is off)
@@ -5983,7 +5999,10 @@ cat > "$R/usr/lib/matchwatch/geofeeds.list.new" <<'MW_FILE_END_6'
 # With stay mode on, MatchWatch uses these to turn away every range outside your places ahead of time,
 # for the gaming device's game traffic only.
 #
-#   name|address of the list|games it is known to host
+#   name|address of the list|games it is known to host|server ports (optional)
+#
+# With server ports given, a range outside your places is refused on those ports only. That is for a host
+# where a game measures its ping and plays no matches: the rest of what the host carries is left alone.
 #
 # The list must be plain text with lines of: range,country code,region,city,postal code
 # Add your own in /etc/matchwatch/geofeeds.local, then run: matchwatch ranges refresh
@@ -5991,6 +6010,11 @@ cat > "$R/usr/lib/matchwatch/geofeeds.list.new" <<'MW_FILE_END_6'
 
 # Hosts every Call of Duty server seen so far. Checked 12 November 2026: about 490 ranges.
 Vultr|https://geofeed.constant.com/?csv|Call of Duty
+# Where Call of Duty measures its ping to each region, beside Vultr (seen on one router, 1 December 2026: in
+# every sweep of about forty servers, a third were here, on ports 30012 to 34242). With only Vultr refused the
+# game still got an answer from the region and went on choosing it. Checked 1 December 2026: 1118 ranges.
+# No match has been seen played here, so only the game's own port range is refused.
+Google Cloud|https://www.gstatic.com/ipranges/cloud_geofeed|where Call of Duty measures its ping|30000-45000
 MW_FILE_END_6
 chmod 644 "$R/usr/lib/matchwatch/geofeeds.list.new"
 mv -f "$R/usr/lib/matchwatch/geofeeds.list.new" "$R/usr/lib/matchwatch/geofeeds.list"
@@ -6417,7 +6441,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.48.6", reloading = false;
+var BUILT = "0.48.7", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}

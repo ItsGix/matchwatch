@@ -2,7 +2,10 @@
 # With stay mode on, MatchWatch uses these to turn away every range outside your places ahead of time,
 # for the gaming device's game traffic only.
 #
-#   name|address of the list|games it is known to host
+#   name|address of the list|games it is known to host|server ports (optional)
+#
+# With server ports given, a range outside your places is refused on those ports only. That is for a host
+# where a game measures its ping and plays no matches: the rest of what the host carries is left alone.
 #
 # The list must be plain text with lines of: range,country code,region,city,postal code
 # Add your own in /etc/matchwatch/geofeeds.local, then run: matchwatch ranges refresh
@@ -10,3 +13,8 @@
 
 # Hosts every Call of Duty server seen so far. Checked 12 November 2026: about 490 ranges.
 Vultr|https://geofeed.constant.com/?csv|Call of Duty
+# Where Call of Duty measures its ping to each region, beside Vultr (seen on one router, 1 December 2026: in
+# every sweep of about forty servers, a third were here, on ports 30012 to 34242). With only Vultr refused the
+# game still got an answer from the region and went on choosing it. Checked 1 December 2026: 1118 ranges.
+# No match has been seen played here, so only the game's own port range is refused.
+Google Cloud|https://www.gstatic.com/ipranges/cloud_geofeed|where Call of Duty measures its ping|30000-45000
