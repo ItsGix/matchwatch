@@ -81,6 +81,7 @@ $1 == "TICK" {
 	advance(now - 2)
 	if (!REPLAY) { read_marks(); wan_sample(); write_status(now) }
 	# names can change while running (the Tools page, matchwatch game name), so look again now and then
+	if (TICKS % 5 == 0) filt_read()
 	if (++TICKS % 20 == 0) { reload_games(); pb_read(); if (!REPLAY) { write_skipped(now); wan_find() } }
 	# an address not seen for an hour is asked about again if it comes back (the answer is kept on the router)
 	if (TICKS % 600 == 0) {
@@ -150,6 +151,7 @@ $2 == "IP" && $4 == ">" {
 
 END {
 	if (REPLAY) {
+		if (FCH > 0) print "FILTER refused " (FN_no + 0) " let in " (FN_ok + 0) ((FN_ok == 0 && FN_no > 0) ? " STUCK " FN_game : "")
 		lobby_flush(cursec + 100)
 		for (f in F_seen) if (F_active[f]) {
 			window_end(f, "D"); window_end(f, "U")
@@ -165,6 +167,7 @@ function packet(f, d, t, len,    k, gap, thr, n, avg) {
 	F_pk[f]++; F_last[f] = t
 	Q_cnt[k]++
 	S_bytes[k] += len; S_pk[k]++
+	if (FCH > 0) filt_seen(f, d, k, t)
 	if (!F_lobby[f] && F_pk[f] >= 4 && F_pk[f] % 4 == 0) lobby_check(f)
 	if (F_pk[f] == 20 && !F_warned[f]) early_check(f)
 	if (!(k in P_last)) { P_last[k] = t; P_tick[k] = t; return }
@@ -357,6 +360,31 @@ function lobby_check(f,    ip) {
 # sweep: one line in the log, nothing measured, nothing announced. Fewer, and each is announced as before.
 # Staying somewhere cannot wait, sweep or not: a ping that gets no answer is how the game learns to look
 # elsewhere, so that decision is asked for at once ("first") and only the telling waits ("tell").
+# A game stuck on servers the filter refuses (0.48.8). Call of Duty chooses from pings it measured when it
+# was opened, so a filter changed while it runs leaves it reaching for servers that are now refused, one
+# after another, until it is restarted. Whether another game does the same is not known, so nothing is said
+# by rule: this only counts what is seen. From the moment the places or the ping range change (their files
+# are read every five ticks), each game server the device sends three packets to with no answer is counted
+# once, and each one that answers is counted too. Several refused and none let in is a game that has not
+# looked again; one answer and the count means nothing more, until the filter next changes.
+function filt_read(    l, sig) {
+	sig = ""
+	while ((getline l < STAYF) > 0) sig = sig l "\n"; close(STAYF)
+	sig = sig "|"
+	while ((getline l < PINGF) > 0) sig = sig l "\n"; close(PINGF)
+	if (FSIG_set && sig != FSIG) { FCH = cursec; FN_no = 0; FN_ok = 0; FN_last = 0; FN_game = ""; split("", FN_ip) }
+	FSIG = sig; FSIG_set = 1
+	if (sig == "|") FCH = 0          # nothing is filtered any more
+}
+function filt_seen(f, d, k, t,    ip) {
+	ip = F_rip[f]
+	if (d == "U" && S_pk[k] == 3 && S_pk[f SUBSEP "D"] + 0 == 0 && !(ip in FN_ip) && isgame(F_rport[f], ip)) {
+		FN_ip[ip] = 1; FN_no++; FN_last = t; FN_game = gamename(F_rport[f], ip)
+	} else if (d == "D" && S_pk[k] == 1 && isgame(F_rport[f], ip)) {
+		if (ip in FN_ip) { delete FN_ip[ip]; FN_no-- }
+		FN_ok++
+	}
+}
 function staying(    l, r) {
 	if (STAY_c == cursec) return STAY_is
 	STAY_c = cursec; r = (getline l < STAYF); close(STAYF); STAY_is = (r > 0)
@@ -1274,7 +1302,9 @@ function write_status(now,    f, kd, ku, first, n, i, j, s, txt, sf, tf, g, line
 		if ((ip in REP_n) && REP_n[ip] > 0) txt = txt sprintf("  seen before: rated %d/100 over %d match(es)\n", REP_sum[ip] / REP_n[ip], REP_n[ip])
 	}
 	# when a game last measured its ping to many servers at once: what it chooses its servers from (0.47.6)
-	s = s "],\"candidates\":" cand ",\"flows\":" NFLOW ",\"sweep\":" int(SW_t) "}"
+	s = s "],\"candidates\":" cand ",\"flows\":" NFLOW ",\"sweep\":" int(SW_t)
+	if (FCH > 0 && FN_ok == 0 && FN_no > 0) s = s ",\"stuck\":{\"n\":" FN_no ",\"last\":" int(FN_last) ",\"since\":" int(FCH) ",\"game\":" js(FN_game) "}"
+	s = s "}"
 	if (txt == "") txt = "No match in progress. Watching " NFLOW " UDP flow(s).\n"
 	# with nothing to show, refresh the files every five seconds, not every one: each refresh starts a shell.
 	# The dashboard calls the service stopped only after twenty seconds of silence.

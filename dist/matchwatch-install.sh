@@ -63,7 +63,7 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.48.7"
+VERSION="0.48.8"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -1215,7 +1215,7 @@ cmd_pingrange() { # <lowest ms> <highest ms> | off | (nothing = status)
 			echo "$(($1 + 0)) $(($2 + 0))" > "$DATA/pingrange"
 			ping_load
 			logger -t matchwatch "ping range set: only servers with a ping of $(ping_words) are let in" 2>/dev/null
-			echo "Letting in servers with a ping of $(ping_words)$( [ -s "$DATA/stay" ] && echo ", inside the places you stay on" ). A game chooses its servers from pings it measured earlier, so restart the game, or allow up to twenty minutes, before it settles."
+			echo "Letting in servers with a ping of $(ping_words)$( [ -s "$DATA/stay" ] && echo ", inside the places you stay on" ). A game that chose its servers before this change may go on trying them: if a search hangs, restart the game. The Live page says when it sees that happening."
 			if [ ! -s "$DATA/regions.tsv" ]; then
 				( cmd_regions measure >/dev/null 2>&1 & )
 				echo "The ping to each datacentre has not been measured yet. That is being done now, and the range takes effect in about half a minute."
@@ -4293,6 +4293,7 @@ $1 == "TICK" {
 	advance(now - 2)
 	if (!REPLAY) { read_marks(); wan_sample(); write_status(now) }
 	# names can change while running (the Tools page, matchwatch game name), so look again now and then
+	if (TICKS % 5 == 0) filt_read()
 	if (++TICKS % 20 == 0) { reload_games(); pb_read(); if (!REPLAY) { write_skipped(now); wan_find() } }
 	# an address not seen for an hour is asked about again if it comes back (the answer is kept on the router)
 	if (TICKS % 600 == 0) {
@@ -4362,6 +4363,7 @@ $2 == "IP" && $4 == ">" {
 
 END {
 	if (REPLAY) {
+		if (FCH > 0) print "FILTER refused " (FN_no + 0) " let in " (FN_ok + 0) ((FN_ok == 0 && FN_no > 0) ? " STUCK " FN_game : "")
 		lobby_flush(cursec + 100)
 		for (f in F_seen) if (F_active[f]) {
 			window_end(f, "D"); window_end(f, "U")
@@ -4377,6 +4379,7 @@ function packet(f, d, t, len,    k, gap, thr, n, avg) {
 	F_pk[f]++; F_last[f] = t
 	Q_cnt[k]++
 	S_bytes[k] += len; S_pk[k]++
+	if (FCH > 0) filt_seen(f, d, k, t)
 	if (!F_lobby[f] && F_pk[f] >= 4 && F_pk[f] % 4 == 0) lobby_check(f)
 	if (F_pk[f] == 20 && !F_warned[f]) early_check(f)
 	if (!(k in P_last)) { P_last[k] = t; P_tick[k] = t; return }
@@ -4569,6 +4572,31 @@ function lobby_check(f,    ip) {
 # sweep: one line in the log, nothing measured, nothing announced. Fewer, and each is announced as before.
 # Staying somewhere cannot wait, sweep or not: a ping that gets no answer is how the game learns to look
 # elsewhere, so that decision is asked for at once ("first") and only the telling waits ("tell").
+# A game stuck on servers the filter refuses (0.48.8). Call of Duty chooses from pings it measured when it
+# was opened, so a filter changed while it runs leaves it reaching for servers that are now refused, one
+# after another, until it is restarted. Whether another game does the same is not known, so nothing is said
+# by rule: this only counts what is seen. From the moment the places or the ping range change (their files
+# are read every five ticks), each game server the device sends three packets to with no answer is counted
+# once, and each one that answers is counted too. Several refused and none let in is a game that has not
+# looked again; one answer and the count means nothing more, until the filter next changes.
+function filt_read(    l, sig) {
+	sig = ""
+	while ((getline l < STAYF) > 0) sig = sig l "\n"; close(STAYF)
+	sig = sig "|"
+	while ((getline l < PINGF) > 0) sig = sig l "\n"; close(PINGF)
+	if (FSIG_set && sig != FSIG) { FCH = cursec; FN_no = 0; FN_ok = 0; FN_last = 0; FN_game = ""; split("", FN_ip) }
+	FSIG = sig; FSIG_set = 1
+	if (sig == "|") FCH = 0          # nothing is filtered any more
+}
+function filt_seen(f, d, k, t,    ip) {
+	ip = F_rip[f]
+	if (d == "U" && S_pk[k] == 3 && S_pk[f SUBSEP "D"] + 0 == 0 && !(ip in FN_ip) && isgame(F_rport[f], ip)) {
+		FN_ip[ip] = 1; FN_no++; FN_last = t; FN_game = gamename(F_rport[f], ip)
+	} else if (d == "D" && S_pk[k] == 1 && isgame(F_rport[f], ip)) {
+		if (ip in FN_ip) { delete FN_ip[ip]; FN_no-- }
+		FN_ok++
+	}
+}
 function staying(    l, r) {
 	if (STAY_c == cursec) return STAY_is
 	STAY_c = cursec; r = (getline l < STAYF); close(STAYF); STAY_is = (r > 0)
@@ -5486,7 +5514,9 @@ function write_status(now,    f, kd, ku, first, n, i, j, s, txt, sf, tf, g, line
 		if ((ip in REP_n) && REP_n[ip] > 0) txt = txt sprintf("  seen before: rated %d/100 over %d match(es)\n", REP_sum[ip] / REP_n[ip], REP_n[ip])
 	}
 	# when a game last measured its ping to many servers at once: what it chooses its servers from (0.47.6)
-	s = s "],\"candidates\":" cand ",\"flows\":" NFLOW ",\"sweep\":" int(SW_t) "}"
+	s = s "],\"candidates\":" cand ",\"flows\":" NFLOW ",\"sweep\":" int(SW_t)
+	if (FCH > 0 && FN_ok == 0 && FN_no > 0) s = s ",\"stuck\":{\"n\":" FN_no ",\"last\":" int(FN_last) ",\"since\":" int(FCH) ",\"game\":" js(FN_game) "}"
+	s = s "}"
 	if (txt == "") txt = "No match in progress. Watching " NFLOW " UDP flow(s).\n"
 	# with nothing to show, refresh the files every five seconds, not every one: each refresh starts a shell.
 	# The dashboard calls the service stopped only after twenty seconds of silence.
@@ -6441,7 +6471,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.48.7", reloading = false;
+var BUILT = "0.48.8", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -7113,8 +7143,8 @@ function pbLine() {
 // ping range together can leave nothing (Germany, and 20 to 40 ms, when the only German datacentre is at
 // 18 ms), and then every server is turned away. Two: a game chooses its servers from pings it measured
 // before the change, about every twenty minutes, so until it measures again it keeps reaching for servers
-// that are now refused and the search fails. The first is read from coverage.json, the second from the time
-// of the change (info.json) against the game's last sweep (status.json), both on the router's clock.
+// that are now refused and the search fails. The first is read from coverage.json, the second from what
+// the engine counts (status.json, `stuck`).
 function filterBanners() {
 	var out = [], c = D.cov, i = D.info || {}, st = D.st || {};
 	if (!filtering()) return out;
@@ -7122,9 +7152,12 @@ function filterBanners() {
 		out.push(h("div", { cls: "banner bad" }, h("p", null, h("b", "Nothing is let in. "), "No server MatchWatch knows of for " + c.hosts + " is inside both your places and your ping range, so every one is turned away and the game cannot find a match. Widen the ping range, add a place, or remove one of the two under Servers, Where I play.")));
 		return out;
 	}
-	if (i.filt && st.ts && st.ts - i.filt >= 0 && st.ts - i.filt < 1500 && (st.sweep || 0) < i.filt) {
-		var mins = Math.floor((st.ts - i.filt) / 60);
-		out.push(h("div", { cls: "banner far" }, h("p", null, h("b", "The game has not measured its pings since you changed this" + (mins ? ", " + mins + " min ago" : "") + ". "), "It is still choosing servers from what it measured before, so a search can hang or fail while those are turned away. Restart the game to make it measure now, or wait: it does so about every twenty minutes, and this note goes when it has.")));
+	// Said only when it is seen (0.48.8), whatever the game: since the filter last changed, the engine has
+	// counted game servers the device reached for with no answer (refused) and none that answered. Call of
+	// Duty does this until it is restarted; whether others do is not known, so no rule says so.
+	var k = st.stuck;
+	if (k && k.n >= 6 && st.ts && st.ts - k.last < 180) {
+		out.push(h("div", { cls: "banner far" }, h("p", null, h("b", (k.game || "The game") + " keeps trying servers your filter turns away. "), "Since you changed the filter it has tried " + k.n + " servers that are refused and none that is let in, so it is probably still using pings it measured before the change. Restart the game to make it measure again.")));
 	}
 	return out;
 }

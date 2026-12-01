@@ -134,6 +134,14 @@ elif sc=="windingdown":
     # a clean five-minute match whose server stalls twice in its last four seconds and then stops, with no
     # move of address, and whose PC pauses once in the same seconds: the match ending, so nothing is counted
     stream(out,False,60,300,jit=0.0005,freezes=[(296.0,0.17),(298.2,0.15)]); stream(out,True,60,300,stalls=[(298.5,0.3)])
+elif sc in ("stuck","unstuck"):
+    # stuck: after a change of filter (run with -v FCH=1 and -v GAMES=files/games.list) a game reaches for eight
+    # servers on its port, six packets each, and none answers: the engine should end with "STUCK".
+    # unstuck: the same, then a ninth server that answers and carries a match: no "STUCK".
+    for i in range(8):
+        for j in range(6): out.append(line(T0+5+i*4+j*0.5,PC,3074,f"198.51.100.{20+i}",44998,60))
+    if sc=="unstuck":
+        stream(out,False,21,90,start=40,srv="203.0.113.9",sport=44998,jit=0.001); stream(out,True,60,90,start=40,srv="203.0.113.9",sport=44998)
 elif sc=="short":
     stream(out,False,60,22); stream(out,True,60,22)
 out.sort()

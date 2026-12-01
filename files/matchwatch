@@ -7,7 +7,7 @@
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.48.7"
+VERSION="0.48.8"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -1159,7 +1159,7 @@ cmd_pingrange() { # <lowest ms> <highest ms> | off | (nothing = status)
 			echo "$(($1 + 0)) $(($2 + 0))" > "$DATA/pingrange"
 			ping_load
 			logger -t matchwatch "ping range set: only servers with a ping of $(ping_words) are let in" 2>/dev/null
-			echo "Letting in servers with a ping of $(ping_words)$( [ -s "$DATA/stay" ] && echo ", inside the places you stay on" ). A game chooses its servers from pings it measured earlier, so restart the game, or allow up to twenty minutes, before it settles."
+			echo "Letting in servers with a ping of $(ping_words)$( [ -s "$DATA/stay" ] && echo ", inside the places you stay on" ). A game that chose its servers before this change may go on trying them: if a search hangs, restart the game. The Live page says when it sees that happening."
 			if [ ! -s "$DATA/regions.tsv" ]; then
 				( cmd_regions measure >/dev/null 2>&1 & )
 				echo "The ping to each datacentre has not been measured yet. That is being done now, and the range takes effect in about half a minute."

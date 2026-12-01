@@ -28,7 +28,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.48.7", reloading = false;
+var BUILT = "0.48.8", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -700,8 +700,8 @@ function pbLine() {
 // ping range together can leave nothing (Germany, and 20 to 40 ms, when the only German datacentre is at
 // 18 ms), and then every server is turned away. Two: a game chooses its servers from pings it measured
 // before the change, about every twenty minutes, so until it measures again it keeps reaching for servers
-// that are now refused and the search fails. The first is read from coverage.json, the second from the time
-// of the change (info.json) against the game's last sweep (status.json), both on the router's clock.
+// that are now refused and the search fails. The first is read from coverage.json, the second from what
+// the engine counts (status.json, `stuck`).
 function filterBanners() {
 	var out = [], c = D.cov, i = D.info || {}, st = D.st || {};
 	if (!filtering()) return out;
@@ -709,9 +709,12 @@ function filterBanners() {
 		out.push(h("div", { cls: "banner bad" }, h("p", null, h("b", "Nothing is let in. "), "No server MatchWatch knows of for " + c.hosts + " is inside both your places and your ping range, so every one is turned away and the game cannot find a match. Widen the ping range, add a place, or remove one of the two under Servers, Where I play.")));
 		return out;
 	}
-	if (i.filt && st.ts && st.ts - i.filt >= 0 && st.ts - i.filt < 1500 && (st.sweep || 0) < i.filt) {
-		var mins = Math.floor((st.ts - i.filt) / 60);
-		out.push(h("div", { cls: "banner far" }, h("p", null, h("b", "The game has not measured its pings since you changed this" + (mins ? ", " + mins + " min ago" : "") + ". "), "It is still choosing servers from what it measured before, so a search can hang or fail while those are turned away. Restart the game to make it measure now, or wait: it does so about every twenty minutes, and this note goes when it has.")));
+	// Said only when it is seen (0.48.8), whatever the game: since the filter last changed, the engine has
+	// counted game servers the device reached for with no answer (refused) and none that answered. Call of
+	// Duty does this until it is restarted; whether others do is not known, so no rule says so.
+	var k = st.stuck;
+	if (k && k.n >= 6 && st.ts && st.ts - k.last < 180) {
+		out.push(h("div", { cls: "banner far" }, h("p", null, h("b", (k.game || "The game") + " keeps trying servers your filter turns away. "), "Since you changed the filter it has tried " + k.n + " servers that are refused and none that is let in, so it is probably still using pings it measured before the change. Restart the game to make it measure again.")));
 	}
 	return out;
 }
