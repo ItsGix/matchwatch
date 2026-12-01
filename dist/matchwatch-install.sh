@@ -63,7 +63,7 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.48.4"
+VERSION="0.48.5"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -4726,7 +4726,7 @@ function drop_flow(f,    d, k, i, di, stk) {
 		for (i = 1; i <= S_rn[k] + 0; i++) delete S_rate[k, i]
 		delete W_n[k]; delete W_tight[k]; delete P_last[k]; delete P_tick[k]; delete P_nom[k]; delete B_ref[k]; delete S_extra[k]
 		delete B_tg[k]; delete B_age[k]; for (i = 0; i <= 40; i++) delete S_pb[k, i]
-		delete C_1[k]; delete C_2[k]; delete C_3[k]; delete S_cad[k]; delete S_c2l[k]; delete S_c2g[k]
+		delete C_1[k]; delete C_2[k]; delete C_3[k]; delete S_cad[k]; delete S_c2l[k]; delete S_c2g[k]; delete S_c2b[k]
 		delete Q_cnt[k]; delete Q_max[k]; delete S_bytes[k]; delete S_pk[k]
 		delete S_ticks[k]; delete S_late[k]; delete S_lost[k]; delete S_dly[k]; delete S_gaps[k]
 		delete S_frz[k]; delete S_stut[k]; delete S_dev[k]; delete S_devn[k]; delete S_win[k]; delete S_bad[k]
@@ -4888,7 +4888,7 @@ function extras_out(k, n, ref,    i, j, acc, a2, best, bacc, m, ok, tsum, all) {
 	return m
 }
 
-function window_end(f, d,    k, n, n0, i, x, nom, base, late, lost, dly, gaps, frz, dev, devn, miss, rec, minr, rate, trans, wworst, stut, pj, reg, span, cad) {
+function window_end(f, d,    k, n, n0, i, x, nom, base, late, lost, dly, gaps, frz, dev, devn, miss, rec, minr, rate, trans, wworst, stut, pj, reg, span, cad, c2w) {
 	k = f SUBSEP d
 	n = W_n[k] + 0; n0 = n
 	GP[f, d] = 0; for (i = 1; i <= n; i++) if (W_iv[k, i] >= 500) { GP[f, d] = 1; break }
@@ -4914,7 +4914,7 @@ function window_end(f, d,    k, n, n0, i, x, nom, base, late, lost, dly, gaps, f
 		if (d == "U" && P_nom[k] > 0 && nom < P_nom[k] / 2) trans = 1
 		base = W_tight[k] / n
 		base = (base > 0.2) ? int(base + 0.999) : 0
-		late = 0; lost = 0; dly = 0; gaps = 0; frz = 0; stut = 0; dev = 0; devn = 0
+		late = 0; lost = 0; dly = 0; gaps = 0; frz = 0; stut = 0; dev = 0; devn = 0; c2w = 0
 		wworst = 0
 		# A server's habit of leaving a slot empty (0.48.4). The first match on anything but Call of Duty, a
 		# Rocket League server in London, sent about 59 updates a second on a clock of 65: one slot in eleven
@@ -4931,7 +4931,8 @@ function window_end(f, d,    k, n, n0, i, x, nom, base, late, lost, dly, gaps, f
 			# chance would have to promise at least twelve three-slot gaps before their absence means anything
 			if (C_2[k] >= 0.03 * x && C_2[k] * C_2[k] >= 12 * x && C_3[k] * x < 0.25 * C_2[k] * C_2[k]) cad = 1
 			# what the first windows counted as missing, before there was enough to tell, is taken back
-			if (cad && !S_cad[k]) { S_lost[k] -= S_c2l[k]; if (S_lost[k] < 0) S_lost[k] = 0; S_gaps[k] -= S_c2g[k]; S_c2l[k] = 0; S_c2g[k] = 0 }
+			# (0.48.5: the windows called rough for it too, which had set off the early warning in a clean match)
+			if (cad && !S_cad[k]) { S_lost[k] -= S_c2l[k]; if (S_lost[k] < 0) S_lost[k] = 0; S_gaps[k] -= S_c2g[k]; S_bad[k] -= S_c2b[k]; if (S_bad[k] < 0) S_bad[k] = 0; S_c2l[k] = 0; S_c2g[k] = 0; S_c2b[k] = 0 }
 			S_cad[k] = cad
 		}
 		for (i = 1; i <= n; i++) {
@@ -4947,7 +4948,7 @@ function window_end(f, d,    k, n, n0, i, x, nom, base, late, lost, dly, gaps, f
 				if (rec > miss) rec = miss
 				if (d == "D" && !trans) for (pj = 1; pj <= rec; pj++) pb_add(k, x - pj * nom)
 				lost += miss - rec; dly += rec; gaps++
-				if (d == "D" && !trans && !cad && x < 2.5 * nom) { S_c2l[k] += miss - rec; S_c2g[k]++ }
+				if (d == "D" && !trans && !cad && x < 2.5 * nom) { S_c2l[k] += miss - rec; S_c2g[k]++; c2w += miss - rec }
 				if (x > 100 && x > 3 * nom) frz++
 				if (x > 50 && x > 3 * nom) stut++
 				if (x > wworst) wworst = x
@@ -4965,7 +4966,7 @@ function window_end(f, d,    k, n, n0, i, x, nom, base, late, lost, dly, gaps, f
 			S_gaps[k] += gaps; S_frz[k] += frz; S_stut[k] += stut; S_dev[k] += dev; S_devn[k] += devn
 			S_win[k]++
 			if (wworst > S_worst[k]) S_worst[k] = wworst
-			if (stut > 0 || (late + lost + dly) / (n + lost) > 0.05) S_bad[k]++
+			if (stut > 0 || (late + lost + dly) / (n + lost) > 0.05) { S_bad[k]++; if (stut == 0 && (late + lost - c2w + dly) / (n + lost) <= 0.05) S_c2b[k]++ }
 			S_rate[k, ++S_rn[k]] = 1000 / nom
 		}
 	}
@@ -5000,7 +5001,7 @@ function session_start(f, sec,    d, k, i, di) {
 		for (i = 1; i <= S_rn[k] + 0; i++) delete S_rate[k, i]
 		for (i = 0; i <= 40; i++) delete S_pb[k, i]
 		S_rn[k] = 0; S_ticks[k] = 0; S_late[k] = 0; S_lost[k] = 0; S_dly[k] = 0; S_gaps[k] = 0
-		S_frz[k] = 0; S_stut[k] = 0; S_dev[k] = 0; S_devn[k] = 0; S_win[k] = 0; S_bad[k] = 0; S_worst[k] = 0; S_extra[k] = 0; C_1[k] = 0; C_2[k] = 0; C_3[k] = 0; S_cad[k] = 0; S_c2l[k] = 0; S_c2g[k] = 0
+		S_frz[k] = 0; S_stut[k] = 0; S_dev[k] = 0; S_devn[k] = 0; S_win[k] = 0; S_bad[k] = 0; S_worst[k] = 0; S_extra[k] = 0; C_1[k] = 0; C_2[k] = 0; C_3[k] = 0; S_cad[k] = 0; S_c2l[k] = 0; S_c2g[k] = 0; S_c2b[k] = 0
 	}
 	if (sec - QUALIFY - 2 > F_first[f]) F_first[f] = sec - QUALIFY - 2
 	FT_n[f] = 0; FTP_n[f] = 0; F_ft0[f] = sec
@@ -6401,7 +6402,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.48.4", reloading = false;
+var BUILT = "0.48.5", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
