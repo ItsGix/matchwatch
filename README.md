@@ -1,6 +1,6 @@
 # MatchWatch
 
-**Tells you why a match felt bad, from your OpenWrt router. v0.48.2 (pre-release)**
+**Tells you why a match felt bad, from your OpenWrt router. v0.48.3 (pre-release)**
 
 ![A match report: the verdict, four scores and the whole match on one chart](docs/match-report.png)
 
@@ -176,7 +176,7 @@ Through every match MatchWatch pings each stop on the route that answers, every 
 
 ### The four scores, and why
 
-Under each score the report prints one line saying what cost the most points, or "Nothing to fault": for example "Ping 73 ms: a long way to the server" or "2.40% of updates went missing; 3 freezes over 100 ms".
+Under each score the report prints one line saying what cost the most points, or "Nothing to fault": for example "2.40% of updates went missing; 3 freezes over 100 ms".
 
 ### What takes points off
 
@@ -190,14 +190,13 @@ Under each score the report prints one line saying what cost the most points, or
 | | Rough stretches beyond 5% of the match | 20 |
 | Route | Ping jitter above 1 ms (6 points per ms) | 35 |
 | | Lost pings (12 points per 1%; not counted for the traceroute-style probe) | 45 |
-| | Ping above 40 ms (1 point per 2 ms) | 20 |
 | Your line | Jitter above 3 ms to the first ISP hop (3 points per ms) | 35 |
 | | Loss to the first ISP hop (6 points per 1%) | 45 |
 | Your PC | Pauses over 100 ms in what it sends, counted per ten minutes | 45 |
 | | Send jitter above 60% of one update | 10 |
 | | Jitter or loss between router and PC | 80 |
 
-So a steady route to a far server scores in the low 80s for distance alone, and a few short pauses in a long match cost the PC a few points. Neither is a fault.
+Distance costs nothing: a steady route to a server far away scores as a steady route, and the report says the ping beside it. A few short pauses in a long match cost the PC a few points, which is not a fault either.
 
 ### The overall score and the verdict
 

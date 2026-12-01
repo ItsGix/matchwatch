@@ -63,7 +63,7 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.48.2"
+VERSION="0.48.3"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -5012,7 +5012,9 @@ function probe_score(pfx, kind,    n, jit, loss, med, A, B, L, s) {
 	else { A = 3; B = 3; L = 6 }          # router hops answer ping lazily: be lenient
 	PD_j = clamp((jit - A) * B, 0, 35); PD_l = clamp(loss * L, 0, 45); PV_j = jit; PV_l = loss; PV_m = med
 	s = 100 - PD_j - PD_l
-	if (pfx == "far") { PD_m = clamp((med - 40) / 2, 0, 20); s -= PD_m }
+	# No points for distance since 0.48.3 (the owner's call): a steady route to a server far away is a good
+	# route that is long, and every United States match had read Route 80 for nothing that went wrong. The
+	# ping is still said, under the score, as a fact with no points attached.
 	return int(clamp(s, 0, 100) + 0.5)
 }
 
@@ -5160,9 +5162,9 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	# --- route and line (active probes, if they answered)
 	farkind = (PS["far_kind"] != "") ? PS["far_kind"] : "-"
 	s_route = probe_score("far", farkind)
-	why_add(PD_m, sprintf("Ping %.0f ms: a long way to the server", PV_m))
 	why_add(PD_j, sprintf("Ping jitter %.1f ms", PV_j)); why_add(PD_l, sprintf("%.1f%% of pings lost", PV_l))
 	y_route = why_out(s_route, "Nothing on the way answered probes")
+	if (s_route != "-" && PV_m >= 60) y_route = ((y_route == "Nothing to fault") ? "Nothing to fault" : y_route) sprintf(". Ping %.0f ms: far away, so what you see is that much older, but that is distance and costs no points", PV_m)
 	s_line = probe_score("near", "hop")
 	why_add(PD_j, sprintf("Jitter %.1f ms to your provider", PV_j)); why_add(PD_l, sprintf("%.1f%% loss to your provider", PV_l))
 	y_line = why_out(s_line, "Your provider's first hop did not answer")
@@ -6373,7 +6375,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.48.2", reloading = false;
+var BUILT = "0.48.3", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
