@@ -117,6 +117,19 @@ elif sc=="gamepause":
 elif sc=="pcfreeze":
     # the PC really stops sending for a second while the server carries on: that is the PC, and must still count
     stream(out,False,21,300,jit=0.001,per_tick=2); stream(out,True,60,300,stalls=[(100,1.0),(200,1.2)])
+elif sc in ("cadence","cadencelost"):
+    # cadence: a server on a clock of 65 a second that leaves one slot in eleven empty, never two in a row
+    # (seen from a Rocket League server). Nothing is missing; the detail carries "cadence".
+    # cadencelost: 60 a second with 9% of updates really lost, at random, so now and then two in a row:
+    # that is loss and must be counted as it always was.
+    if sc=="cadence":
+        t=0.0; last=-9; i=0
+        while t<240:
+            if i-last>=2 and random.random()<0.10: last=i
+            else: out.append(line(T0+t+abs(random.gauss(0,0.0004)),SRV,30120,PC,3074,random.randint(80,250)))
+            i+=1; t+=1/65.0
+    else: stream(out,False,60,240,loss=0.09)
+    stream(out,True,60,240)
 elif sc=="short":
     stream(out,False,60,22); stream(out,True,60,22)
 out.sort()

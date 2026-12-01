@@ -63,7 +63,7 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.48.3"
+VERSION="0.48.4"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -4726,6 +4726,7 @@ function drop_flow(f,    d, k, i, di, stk) {
 		for (i = 1; i <= S_rn[k] + 0; i++) delete S_rate[k, i]
 		delete W_n[k]; delete W_tight[k]; delete P_last[k]; delete P_tick[k]; delete P_nom[k]; delete B_ref[k]; delete S_extra[k]
 		delete B_tg[k]; delete B_age[k]; for (i = 0; i <= 40; i++) delete S_pb[k, i]
+		delete C_1[k]; delete C_2[k]; delete C_3[k]; delete S_cad[k]; delete S_c2l[k]; delete S_c2g[k]
 		delete Q_cnt[k]; delete Q_max[k]; delete S_bytes[k]; delete S_pk[k]
 		delete S_ticks[k]; delete S_late[k]; delete S_lost[k]; delete S_dly[k]; delete S_gaps[k]
 		delete S_frz[k]; delete S_stut[k]; delete S_dev[k]; delete S_devn[k]; delete S_win[k]; delete S_bad[k]
@@ -4887,7 +4888,7 @@ function extras_out(k, n, ref,    i, j, acc, a2, best, bacc, m, ok, tsum, all) {
 	return m
 }
 
-function window_end(f, d,    k, n, n0, i, x, nom, base, late, lost, dly, gaps, frz, dev, devn, miss, rec, minr, rate, trans, wworst, stut, pj, reg, span) {
+function window_end(f, d,    k, n, n0, i, x, nom, base, late, lost, dly, gaps, frz, dev, devn, miss, rec, minr, rate, trans, wworst, stut, pj, reg, span, cad) {
 	k = f SUBSEP d
 	n = W_n[k] + 0; n0 = n
 	GP[f, d] = 0; for (i = 1; i <= n; i++) if (W_iv[k, i] >= 500) { GP[f, d] = 1; break }
@@ -4915,17 +4916,38 @@ function window_end(f, d,    k, n, n0, i, x, nom, base, late, lost, dly, gaps, f
 		base = (base > 0.2) ? int(base + 0.999) : 0
 		late = 0; lost = 0; dly = 0; gaps = 0; frz = 0; stut = 0; dev = 0; devn = 0
 		wworst = 0
+		# A server's habit of leaving a slot empty (0.48.4). The first match on anything but Call of Duty, a
+		# Rocket League server in London, sent about 59 updates a second on a clock of 65: one slot in eleven
+		# was empty, and each read as an update gone missing, 10% of them, on a line that loses nothing. What
+		# marks it as the server's own rhythm and not loss is that it never leaves two empty in a row: in 72
+		# seconds, 417 gaps of two slots and one of three, where loss at that rate would give about forty.
+		# So over the session the gaps of one, two and three or more slots are counted (C_1, C_2, C_3); when
+		# two-slot gaps are common (3% of all, and enough that chance would promise twelve three-slot gaps) and three-slot gaps are under a quarter of what
+		# chance would make of them, a two-slot gap is ordinary and only what goes beyond it is missing.
+		cad = 0
+		if (d == "D" && !trans) {
+			for (i = 1; i <= n; i++) { x = W_iv[k, i] / nom; if (x < 1.5) C_1[k]++; else if (x < 2.5) C_2[k]++; else C_3[k]++ }
+			x = C_1[k] + C_2[k] + C_3[k]
+			# chance would have to promise at least twelve three-slot gaps before their absence means anything
+			if (C_2[k] >= 0.03 * x && C_2[k] * C_2[k] >= 12 * x && C_3[k] * x < 0.25 * C_2[k] * C_2[k]) cad = 1
+			# what the first windows counted as missing, before there was enough to tell, is taken back
+			if (cad && !S_cad[k]) { S_lost[k] -= S_c2l[k]; if (S_lost[k] < 0) S_lost[k] = 0; S_gaps[k] -= S_c2g[k]; S_c2l[k] = 0; S_c2g[k] = 0 }
+			S_cad[k] = cad
+		}
 		for (i = 1; i <= n; i++) {
 			x = W_iv[k, i]
+			if (cad && x > 1.5 * nom && x < 2.5 * nom) { pb_add(k, 0); dev += abs(x - 2 * nom); devn++; continue }
 			if ((d == "D" && x > 1.75 * nom) || (d == "U" && x > 50 && x > 3 * nom)) {
 				rec = W_tg[k, i] - base
 				if (rec < 0) rec = 0
 				# a clump after the gap means packets were held up, not lost
 				miss = (rec > 0) ? int(x / nom) - 1 : int(x / nom + 0.5) - 1
+				if (cad) miss--          # one empty slot in any gap is the server's habit
 				if (miss < 1) miss = 1
 				if (rec > miss) rec = miss
 				if (d == "D" && !trans) for (pj = 1; pj <= rec; pj++) pb_add(k, x - pj * nom)
 				lost += miss - rec; dly += rec; gaps++
+				if (d == "D" && !trans && !cad && x < 2.5 * nom) { S_c2l[k] += miss - rec; S_c2g[k]++ }
 				if (x > 100 && x > 3 * nom) frz++
 				if (x > 50 && x > 3 * nom) stut++
 				if (x > wworst) wworst = x
@@ -4978,7 +5000,7 @@ function session_start(f, sec,    d, k, i, di) {
 		for (i = 1; i <= S_rn[k] + 0; i++) delete S_rate[k, i]
 		for (i = 0; i <= 40; i++) delete S_pb[k, i]
 		S_rn[k] = 0; S_ticks[k] = 0; S_late[k] = 0; S_lost[k] = 0; S_dly[k] = 0; S_gaps[k] = 0
-		S_frz[k] = 0; S_stut[k] = 0; S_dev[k] = 0; S_devn[k] = 0; S_win[k] = 0; S_bad[k] = 0; S_worst[k] = 0; S_extra[k] = 0
+		S_frz[k] = 0; S_stut[k] = 0; S_dev[k] = 0; S_devn[k] = 0; S_win[k] = 0; S_bad[k] = 0; S_worst[k] = 0; S_extra[k] = 0; C_1[k] = 0; C_2[k] = 0; C_3[k] = 0; S_cad[k] = 0; S_c2l[k] = 0; S_c2g[k] = 0
 	}
 	if (sec - QUALIFY - 2 > F_first[f]) F_first[f] = sec - QUALIFY - 2
 	FT_n[f] = 0; FTP_n[f] = 0; F_ft0[f] = sec
@@ -5254,6 +5276,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	rep = rep sprintf("  Missing updates      %.2f%%  (lost in transit or never sent)\n", dlost)
 	rep = rep sprintf("  Stutters over 50 ms  %d   (%d of them over 100 ms, worst gap %.0f ms)\n", dstut, dfrz, S_worst[kd] + 0)
 	rep = rep sprintf("  Rough stretches      %.0f%% of the match\n", dbad)
+	if (S_cad[kd]) rep = rep sprintf("  Its own rhythm       leaves %.0f%% of its slots empty, never two in a row: not counted as missing\n", 100 * C_2[kd] / (C_1[kd] + C_2[kd] + C_3[kd]))
 	rep = rep "ROUTE           " (s_route == "-" ? "n/a  (neither the server nor the hops before it answer probes)" : s_route "/100  " grade(s_route) (route_ign ? "  (not counted: game traffic itself arrived cleanly)" : "")) "\n"
 	if (s_route != "-") {
 		rep = rep "  Probed               " (farkind == "server" ? "the server itself" : (farkind == "serverudp" ? "the server itself (by UDP probe; it ignores ping)" : "last hop that answers, " PS["far_ip"])) "\n"
@@ -5325,6 +5348,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 		if (F_moved[f] > 0) dj = dj ",\"moved\":" (F_moved[f] + 0)
 		if (F_tailcut[f] > 0) dj = dj ",\"tailcut\":" (F_tailcut[f] + 0)
 		if (F_gpause[f] > 0) dj = dj ",\"gpause\":" (F_gpause[f] + 0)
+		if (S_cad[kd]) dj = dj ",\"cadence\":" r2(100 * C_2[kd] / (C_1[kd] + C_2[kd] + C_3[kd]))
 		if (QM != "") dj = dj ",\"qm\":" QM
 		if (PS["outside"] != "") dj = dj ",\"outside\":" js(PS["outside"])
 		if (HOPJ != "") dj = dj ",\"hopstats\":" HOPJ
@@ -6159,8 +6183,10 @@ Street Fighter 6|30840-30859,30870-30879
 # ---- games on a wider range, or one shared with others
 # Valve's own games and every game using Steam's relay network arrive on the same ports.
 Steam games (Counter-Strike 2, Dota 2, Deadlock, TF2, Destiny 2)|27000-27200
-# unconfirmed: Epic does not publish Fortnite's server ports
-Fortnite|9000-9100
+# unconfirmed: Epic does not publish Fortnite's server ports. A Rocket League match was seen on 9079 (the
+# owner's router, 1 December 2026), outside the 7000-9000 its publisher lists, and both are Epic's, on the same
+# host, so the port cannot say which: the page asks.
+Fortnite or Rocket League|9000-9100
 # these three share a range and cannot be told apart by port
 EA Sports FC, Smite or Paladins|9101-9999
 Apex Legends|37000-40000
@@ -6375,7 +6401,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.48.3", reloading = false;
+var BUILT = "0.48.4", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -7634,6 +7660,7 @@ function pageMatch(id) {
 		var nb = full ? netBlock(m) : null; if (nb) view.appendChild(nb);
 		var qb = full ? qmBlock(m) : null; if (qb) view.appendChild(qb);
 		var pbb = full ? (pbufBlock(m) || pbBlock(m)) : null; if (pbb) view.appendChild(pbb);
+		if (m.cadence) view.appendChild(h("p", { cls: "note", text: "This server leaves about " + Math.round(m.cadence) + "% of its send slots empty as a habit, never two in a row. That is its own rhythm, the same for everyone on it, and is not counted as updates going missing." }));
 		if (m.tailcut) view.appendChild(h("p", { cls: "note", text: "The last " + m.tailcut + " seconds are not scored: the match ended and the game went on to its next server on the same port. The chart still shows them." }));
 		else if (m.moved) view.appendChild(h("p", { cls: "note", text: "During this match the game moved to another address on the same port " + m.moved + " time" + (m.moved === 1 ? "" : "s") + " and carried on: a second route to the same match. MatchWatch kept it as one match; the server named above is the one it began on." }));
 		view.appendChild(h("p", { cls: "note", text: (m.counted ? "This match counts towards the server's rating (" + m.rating + "/100 for this match)." : "This match does not count towards the server's rating: it was too short, or your own line was unstable.") }));
