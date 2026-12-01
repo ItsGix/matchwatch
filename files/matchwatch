@@ -7,7 +7,7 @@
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.48.8"
+VERSION="0.49.0"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -124,16 +124,37 @@ fetch() { # url [post-body]
 # ---- where is this server? prints: cc country city lat lon isp org asn (tab separated)
 jstr() { echo "$1" | sed -n 's/.*"'"$2"'":"\([^"]*\)".*/\1/p'; }
 jnum() { echo "$1" | sed -n 's/.*"'"$2"'":\(-\{0,1\}[0-9.]*\).*/\1/p'; }
+# Where a server is (0.49.0). It used to ask ip-api.com over plain http for every new server, which sent
+# the address in the clear and took the answer on trust. Now, in order: what is already known; the hosting
+# companies' own published lists when they have been fetched (staying on places does that), which asks
+# nobody; and only then a lookup, over https (ipwho.is). There is no falling back to plain http.
+geo_ranges() { # address -> the same eight fields from ranges.cache and cities.cache, or nothing
+	[ -s "$DATA/ranges.cache" ] && [ -s "$DATA/cities.cache" ] || return 1
+	awk -F'\t' -v IP="$1" -v PL="$LIB/places.list" '
+		function ipn(s,   a) { split(s, a, "."); return ((a[1] * 256 + a[2]) * 256 + a[3]) * 256 + a[4] }
+		BEGIN { v = ipn(IP); while ((getline l < PL) > 0) { if (split(l, p, "|") >= 4 && p[1] == "country" && !(p[4] in CN)) CN[p[4]] = p[3] } close(PL) }
+		FILENAME == ARGV[1] { if ($2 != "-" && $2 != "") { CLA[$1] = $2; CLO[$1] = $3 } next }
+		{
+			split($1, r, "/"); b = ipn(r[1]); sz = 2 ^ (32 - r[2])
+			if (v < b || v >= b + sz) next
+			k = $3 "|" $2
+			if (!(k in CLA) || $3 == "") next
+			if (best == "" || sz < bs) { bs = sz; best = $2 "\t" ((($2) in CN) ? CN[$2] : $2) "\t" $3 "\t" CLA[k] "\t" CLO[k] "\t" $4 "\t" $4 "\t" }
+		}
+		END { if (best == "") exit 1; print best }' "$DATA/cities.cache" "$DATA/ranges.cache"
+}
 geo_lookup() {
 	local ip="$1" line json asn
 	line="$(grep "^$ip$TAB" "$DATA/geo.cache" 2>/dev/null | tail -n 1)"
 	if [ -n "$line" ]; then echo "$line" | cut -f2-; return 0; fi
 	[ "$GEO" = 1 ] || return 1
-	json="$(fetch "http://ip-api.com/json/$ip?fields=status,country,countryCode,city,lat,lon,isp,org,as")" || return 1
-	[ "$(jstr "$json" status)" = success ] || return 1
-	asn="$(jstr "$json" as)"; asn="${asn%% *}"
-	line="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$(jstr "$json" countryCode)" "$(jstr "$json" country)" \
-		"$(jstr "$json" city)" "$(jnum "$json" lat)" "$(jnum "$json" lon)" "$(jstr "$json" isp)" "$(jstr "$json" org)" "$asn")"
+	if ! line="$(geo_ranges "$ip")" || [ -z "$line" ]; then
+		json="$(fetch "https://ipwho.is/$ip?fields=success,country,country_code,city,latitude,longitude,connection")" || return 1
+		case "$json" in *'"success":true'*) ;; *) return 1 ;; esac
+		asn="$(jnum "$json" asn)"; [ -n "$asn" ] && asn="AS$asn"
+		line="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$(jstr "$json" country_code)" "$(jstr "$json" country)" \
+			"$(jstr "$json" city)" "$(jnum "$json" latitude)" "$(jnum "$json" longitude)" "$(jstr "$json" isp)" "$(jstr "$json" org)" "$asn")"
+	fi
 	printf '%s\t%s\n' "$ip" "$line" >> "$DATA/geo.cache"
 	# the cache lives on flash: keep the newest 2000 servers once it passes 3000
 	[ "$(awk 'END { print NR }' "$DATA/geo.cache")" -gt 3000 ] && tail -n 2000 "$DATA/geo.cache" > "$DATA/geo.cache.tmp" && mv -f "$DATA/geo.cache.tmp" "$DATA/geo.cache"
@@ -3066,7 +3087,9 @@ linetest_run() { # job-id -> the result as JSON
 # ---- what the dashboard's buttons run (through LuCI's rpcd backend, /usr/libexec/rpcd/luci.matchwatch)
 # ---- updating from the project's page on GitHub. Nothing is contacted until the owner asks.
 # dist/version there holds one line: the version, then the SHA-256 of the installer beside it.
-UPDATE_URL="${MW_UPDATE_URL:-https://raw.githubusercontent.com/ItsGix/matchwatch/main/dist}"
+# The stable branch since 0.49.0: a release is a tested commit that branch is moved to, with a tag. Routers
+# on older versions still read main, so main's dist/ must stay installable until they have updated once.
+UPDATE_URL="${MW_UPDATE_URL:-https://raw.githubusercontent.com/ItsGix/matchwatch/stable/dist}"
 ver_newer() { # a b : true when a is a later version than b
 	echo "$1 $2" | awk '{ split($1, a, "."); split($2, b, "."); for (i = 1; i <= 3; i++) { if (a[i] + 0 > b[i] + 0) exit 0; if (a[i] + 0 < b[i] + 0) exit 1 } exit 1 }'
 }

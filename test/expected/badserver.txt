@@ -1,0 +1,6 @@
+END 1794320008 203.0.113.128 overall=12 rating=2 code=server_or_route
+ROUTE           n/a  (neither the server nor the hops before it answer probes)
+SERVER RHYTHM   2/100  Poor
+START 1794320008 192.168.1.50 -> 203.0.113.128:30120
+YOUR LINE       n/a  (first ISP hop does not answer ping)
+YOUR PC         100/100  Excellent

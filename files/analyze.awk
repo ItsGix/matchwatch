@@ -464,7 +464,7 @@ function rough_early(f, kd,    all, lost, late, frz, bad, why) {
 	lost = 100 * S_lost[kd] / all; late = 100 * S_late[kd] / all
 	frz = S_frz[kd] + 0; bad = (S_win[kd] > 0) ? 100 * S_bad[kd] / S_win[kd] : 0
 	why = ""
-	if (lost >= 3) why = sprintf("%.0f%% of updates missing", lost)
+	if (lost >= 3) why = sprintf("about %.0f%% of updates seem to be missing", lost)
 	if (late >= 8) why = why (why == "" ? "" : ", ") sprintf("%.0f%% of updates late", late)
 	if (frz >= 2) why = why (why == "" ? "" : ", ") frz " freezes"
 	if (why == "" && bad >= 50) why = "rough for half of its first half minute"
@@ -934,7 +934,7 @@ function snap_wipe(f,    i, d, di) {
 
 function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel, dlate, dlost, dclump, dfrz, dstut, dbad, p10,
 		uhz, unom, ujit, ujrel, ustall, uhitch, upp, s_srv, s_route, s_line, s_pc, s_lan, overall, rating, reliable,
-		wsum, w, i, kk, mk, msum, dj, df, trl, code, vtext, farkind, route_ign, s_route_shown, line_ign, s_line_shown, s_pc_shown, pc_low, loc, rep, out, ip, when, note, avg, sumfile, wan_avg,
+		wsum, w, i, kk, mk, msum, dj, df, trl, code, vtext, farkind, route_ign, s_route_shown, line_ign, s_line_shown, conf, cwhy, s_pc_shown, pc_low, loc, rep, out, ip, when, note, avg, sumfile, wan_avg,
 		y_srv, y_route, y_line, y_pc) {
 	kd = f SUBSEP "D"; ku = f SUBSEP "U"
 	ip = F_rip[f]
@@ -1002,7 +1002,9 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	WN = 0
 	why_add(clamp((djrel - 5) * 1.5, 0, 30), sprintf("Uneven timing: jitter was %.0f%% of one update", djrel))
 	why_add(clamp((dlate + dclump) * 4, 0, 25), sprintf("%.1f%% of updates came late or in clumps", dlate + dclump))
-	why_add(clamp(dlost * 12, 0, 35), sprintf("%.2f%% of updates went missing", dlost))
+	# "seem to": the router sees gaps, not what the server sent (0.49.0). Three wrong scores in one week were
+	# this figure stated as fact when it was a reading of the gaps.
+	why_add(clamp(dlost * 12, 0, 35), sprintf("%.2f%% of updates seem to be missing", dlost))
 	why_add(clamp(dstut * p10 / 10 * 2, 0, 30), plural(dstut, "stutter") " over 50 ms")
 	why_add(clamp(dfrz * p10 * 5, 0, 20), plural(dfrz, "freeze") " over 100 ms")
 	why_add(clamp((dbad - 5) * 0.4, 0, 20), sprintf("Rough for %.0f%% of the match", dbad))
@@ -1100,6 +1102,17 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	if (code != "pc" && code != "short" && pc_low) vtext = vtext " Your PC also sent unevenly."
 
 	s_line = s_line_shown
+	# How far to trust this (0.49.0): said with the verdict, because a figure read from two minutes of an
+	# unfamiliar stream is not the same thing as one read from fifteen of a steady one. Low: under two minutes,
+	# a port nobody has named, or a match measured after the ping buffer. Medium: under five minutes, a server
+	# with a rhythm or extras of its own that had to be allowed for, or nothing on the way answering probes.
+	conf = "high"; cwhy = ""
+	if (dsec < 300) { conf = "medium"; cwhy = "under five minutes were analysed" }
+	if (S_cad[kd] || S_extra[kd] > 0) { conf = "medium"; cwhy = cwhy (cwhy == "" ? "" : "; ") "this server's stream has habits of its own that were allowed for" }
+	if (s_route_shown == "-" && s_line == "-") { conf = "medium"; cwhy = cwhy (cwhy == "" ? "" : "; ") "nothing on the way answered probes, so the blame cannot be split" }
+	if (dsec < 120) { conf = "low"; cwhy = "under two minutes were analysed" }
+	if (NGP > 0 && kindof(F_rport[f], ip) == "") { conf = "low"; cwhy = cwhy (cwhy == "" ? "" : "; ") "the port has no name, so this may not be a game" }
+	if (PBJ != "") { conf = "low"; cwhy = cwhy (cwhy == "" ? "" : "; ") "measured after the ping buffer" }
 	loc = ""
 	if (PS["city"] != "") loc = PS["city"]
 	if (PS["cc"] != "") loc = (loc != "" ? loc ", " : "") PS["cc"]
@@ -1121,7 +1134,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	rep = rep sprintf("  Timing jitter        %.2f ms  (%.1f%% of one update)\n", djit, djrel)
 	rep = rep sprintf("  Late updates         %.2f%%\n", dlate)
 	rep = rep sprintf("  Arrived in clumps    %.2f%%  (held up on the way, then delivered together)\n", dclump)
-	rep = rep sprintf("  Missing updates      %.2f%%  (lost in transit or never sent)\n", dlost)
+	rep = rep sprintf("  Missing updates      %.2f%%  (estimated from gaps: lost on the way or never sent)\n", dlost)
 	rep = rep sprintf("  Stutters over 50 ms  %d   (%d of them over 100 ms, worst gap %.0f ms)\n", dstut, dfrz, S_worst[kd] + 0)
 	rep = rep sprintf("  Rough stretches      %.0f%% of the match\n", dbad)
 	if (S_cad[kd]) rep = rep sprintf("  Its own rhythm       leaves %.0f%% of its slots empty, never two in a row: not counted as missing\n", 100 * C_2[kd] / (C_1[kd] + C_2[kd] + C_3[kd]))
@@ -1187,7 +1200,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 		dj = dj ",\"lanping\":" jn2(PS["lan_med"]) ",\"lanjit\":" jn2(PS["lan_jit"]) ",\"lanloss\":" jn2(PS["lan_loss"])
 		dj = dj ",\"wanavg\":" jn2(wan_avg) ",\"wanpeak\":" jn2(F_wpk[f] + 0) ",\"wanuppeak\":" jn2(F_wupk[f] + 0) ",\"hops\":" js(PS["hops"])
 		dj = dj ",\"s_server\":" jn2(s_srv) ",\"s_route\":" jn2(s_route) ",\"s_line\":" jn2(s_line) ",\"s_pc\":" jn2(s_pc) ",\"overall\":" overall ",\"rating\":" rating
-		dj = dj ",\"counted\":" reliable ",\"route_ign\":" (route_ign + 0) ",\"line_ign\":" (line_ign + 0) ",\"pc_counted\":" (PCSCORE != 0 ? 1 : 0) ",\"code\":" js(code) ",\"verdict\":" js(vtext) ",\"qos\":" js(PS["qos_state"])
+		dj = dj ",\"counted\":" reliable ",\"route_ign\":" (route_ign + 0) ",\"line_ign\":" (line_ign + 0) ",\"pc_counted\":" (PCSCORE != 0 ? 1 : 0) ",\"code\":" js(code) ",\"conf\":" js(conf) ",\"confwhy\":" js(cwhy) ",\"verdict\":" js(vtext) ",\"qos\":" js(PS["qos_state"])
 		dj = dj ",\"why\":{\"server\":" js(y_srv) ",\"route\":" js(y_route) ",\"line\":" js(y_line) ",\"pc\":" js(y_pc) "}"
 		PBL = -1; for (i = 0; i <= 40; i++) if ((S_pb[kd, i] + 0) > 0) PBL = i
 		if (S_extra[kd] + 0 > 0) dj = dj ",\"extra\":" (S_extra[kd] + 0)

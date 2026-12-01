@@ -28,7 +28,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.48.8", reloading = false;
+var BUILT = "0.49.0", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -892,7 +892,7 @@ function updateLive() {
 	if (L.early) L.sub.appendChild(h("b", { cls: "earlywarn", text: " Rough already: " + L.early + ". Back out if you can." }));
 	L.figs.textContent = "";
 	[["Ping", s.ping == null ? "n/a" : fmt(s.ping, 1), "ms"], ["Server update rate", fmt(s.tick, 0), "per second"], ["Timing jitter", fmt(s.jit, 2), "ms"], ["Late updates", fmt(s.late, 1), "%"],
-	 ["Missing updates", fmt(s.s_lost, 2), "%"], ["Freezes", String(s.s_frz), "over 100 ms"], ["Your PC send rate", fmt(s.uprate, 0), "per second"], ["Your PC pauses", String(s.s_hitch), "over 100 ms"]]
+	 ["Missing updates", fmt(s.s_lost, 2), "% (estimated)"], ["Freezes", String(s.s_frz), "over 100 ms"], ["Your PC send rate", fmt(s.uprate, 0), "per second"], ["Your PC pauses", String(s.s_hitch), "over 100 ms"]]
 		.forEach(function (f) { L.figs.appendChild(fig(f[0], f[1], f[2])); });
 	L.marks.textContent = ""; L.marks.appendChild(marksList(s.marks));
 	if (L.ip !== s.ip + isBlocked(s.ip) + isFav(s.ip)) {
@@ -1219,6 +1219,8 @@ function pageMatch(id) {
 			h("div", { cls: "score" }, h("b", { cls: sc }, String(m.overall), h("small", "/100")), h("span", { cls: sc, text: grade(m.overall) }))));
 		view.appendChild(gbox);
 		view.appendChild(h("p", { cls: "lede", text: m.verdict }));
+		// how far to trust it (0.49.0); matches from before carry no "conf" and say nothing
+		if (m.conf) view.appendChild(h("p", { cls: "note", text: "Confidence: " + m.conf + (m.confwhy ? " (" + m.confwhy + ")" : m.conf === "high" ? " (a long sample of a steady stream)" : "") + "." }));
 		if (m.outside) {
 			// this match was played on a server outside the places being stayed on: say so, and why it was not turned away
 			var og = m.game || m.label || "this game", why = m.outside === "allowed" ? "You added this server to the pool yourself, so it is always let through."
@@ -1251,7 +1253,7 @@ function pageMatch(id) {
 		var cols = h("div", { cls: "cols" }), b;
 		b = h("div", null, h("h2", "Server rhythm"));
 		b.appendChild(kv([["Update rate", fmt(m.tick, 1) + " per second"], ["Timing jitter", fmt(m.jit, 2) + " ms", full ? fmt(m.jitpct, 1) + "% of one update" : null], ["Late updates", fmt(m.late, 2) + "%"],
-			["Arrived in clumps", fmt(m.clump, 2) + "%", "Held up on the way, then delivered together"], ["Missing updates", fmt(m.lost, 2) + "%", "Lost in transit or never sent"],
+			["Arrived in clumps", fmt(m.clump, 2) + "%", "Held up on the way, then delivered together"], ["Missing updates", fmt(m.lost, 2) + "%", "Estimated from gaps in the stream: lost on the way or never sent. The router cannot see what the server sent"],
 			full ? ["Stutters over 50 ms", String(m.stut), m.worst ? "Worst gap " + m.worst + " ms" : null] : null, ["Freezes over 100 ms", String(m.freeze)], ["Rough stretches", fmt(m.rough, 0) + "% of the match"]]));
 		cols.appendChild(b);
 		b = h("div", null, h("h2", "Route"));
@@ -1360,7 +1362,7 @@ function pageMatches() {
 		view.appendChild(h("div", { cls: "stayform" }, sel));
 	} else gameFilter = "";
 	view.appendChild(h("p", { cls: "sub", text: "Select a match for its full report. Flags is how many moments you marked with \"I felt that\"." }));
-	var heads = [["When"], ["Where"], ["Server"], ["Length"], ["Ping ms", "num"], ["Jitter ms", "num"], ["Missing %", "num"], ["Overall", "num"], ["Finding"], ["Flags", "num"], ["", ""]];
+	var heads = [["When"], ["Where"], ["Server"], ["Length"], ["Ping ms", "num"], ["Jitter ms", "num"], ["Missing % (est.)", "num"], ["Overall", "num"], ["Finding"], ["Flags", "num"], ["", ""]];
 	heads.splice(1, 0, ["Game"]);
 	var t = table(heads);
 	D.hist.forEach(function (m) {

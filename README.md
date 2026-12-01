@@ -1,6 +1,6 @@
 # MatchWatch
 
-**Tells you why a match felt bad, from your OpenWrt router. v0.48.8 (pre-release)**
+**Tells you why a match felt bad, from your OpenWrt router. v0.49.0 (pre-release)**
 
 ![A match report: the verdict, four scores and the whole match on one chart](docs/match-report.png)
 
@@ -93,7 +93,7 @@ You need a router running OpenWrt 22.03 or newer with LuCI, SSH access to it as 
 SSH to the router and run one command:
 
 ```sh
-uclient-fetch -O /tmp/matchwatch-install.sh https://raw.githubusercontent.com/ItsGix/matchwatch/main/dist/matchwatch-install.sh && sh /tmp/matchwatch-install.sh
+uclient-fetch -O /tmp/matchwatch-install.sh https://raw.githubusercontent.com/ItsGix/matchwatch/stable/dist/matchwatch-install.sh && sh /tmp/matchwatch-install.sh
 ```
 
 Then, in LuCI:
@@ -176,7 +176,7 @@ Through every match MatchWatch pings each stop on the route that answers, every 
 
 ### The four scores, and why
 
-Under each score the report prints one line saying what cost the most points, or "Nothing to fault": for example "2.40% of updates went missing; 3 freezes over 100 ms".
+Under each score the report prints one line saying what cost the most points, or "Nothing to fault": for example "2.40% of updates seem to be missing; 3 freezes over 100 ms". Missing updates are an estimate: the router sees gaps in the stream, not what the server sent. The report also says how far to trust itself (confidence high, medium or low), which drops for a short match, a server with habits of its own, or a port nobody has named.
 
 ### What takes points off
 
@@ -636,7 +636,7 @@ What leaves your router, and when:
 
 | What | Where it goes | When |
 |---|---|---|
-| A game server's IP address | ip-api.com, to find where the server is | Each new server. "Look up where servers are" in Settings turns it off (staying and the lobby check need it on) |
+| A game server's IP address | ipwho.is, over https, to find where the server is | Each new server that is not on a hosting company's own published list. "Look up where servers are" in Settings turns it off (staying and the lobby check need it on) |
 | A city name | Open-Meteo, to place it on the map | When you stay on a city not in the regions table, and for cities in a hosting company's list |
 | A request for a hosting company's address list | That company (Vultr, Google Cloud) | When you start staying, then weekly |
 | A request for one small version file, then the installer | This repository on GitHub | When you press Check for an update or Update now. Once a day too, if you switched on the update notice |

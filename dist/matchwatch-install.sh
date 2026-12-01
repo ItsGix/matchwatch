@@ -63,7 +63,7 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.48.8"
+VERSION="0.49.0"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -180,16 +180,37 @@ fetch() { # url [post-body]
 # ---- where is this server? prints: cc country city lat lon isp org asn (tab separated)
 jstr() { echo "$1" | sed -n 's/.*"'"$2"'":"\([^"]*\)".*/\1/p'; }
 jnum() { echo "$1" | sed -n 's/.*"'"$2"'":\(-\{0,1\}[0-9.]*\).*/\1/p'; }
+# Where a server is (0.49.0). It used to ask ip-api.com over plain http for every new server, which sent
+# the address in the clear and took the answer on trust. Now, in order: what is already known; the hosting
+# companies' own published lists when they have been fetched (staying on places does that), which asks
+# nobody; and only then a lookup, over https (ipwho.is). There is no falling back to plain http.
+geo_ranges() { # address -> the same eight fields from ranges.cache and cities.cache, or nothing
+	[ -s "$DATA/ranges.cache" ] && [ -s "$DATA/cities.cache" ] || return 1
+	awk -F'\t' -v IP="$1" -v PL="$LIB/places.list" '
+		function ipn(s,   a) { split(s, a, "."); return ((a[1] * 256 + a[2]) * 256 + a[3]) * 256 + a[4] }
+		BEGIN { v = ipn(IP); while ((getline l < PL) > 0) { if (split(l, p, "|") >= 4 && p[1] == "country" && !(p[4] in CN)) CN[p[4]] = p[3] } close(PL) }
+		FILENAME == ARGV[1] { if ($2 != "-" && $2 != "") { CLA[$1] = $2; CLO[$1] = $3 } next }
+		{
+			split($1, r, "/"); b = ipn(r[1]); sz = 2 ^ (32 - r[2])
+			if (v < b || v >= b + sz) next
+			k = $3 "|" $2
+			if (!(k in CLA) || $3 == "") next
+			if (best == "" || sz < bs) { bs = sz; best = $2 "\t" ((($2) in CN) ? CN[$2] : $2) "\t" $3 "\t" CLA[k] "\t" CLO[k] "\t" $4 "\t" $4 "\t" }
+		}
+		END { if (best == "") exit 1; print best }' "$DATA/cities.cache" "$DATA/ranges.cache"
+}
 geo_lookup() {
 	local ip="$1" line json asn
 	line="$(grep "^$ip$TAB" "$DATA/geo.cache" 2>/dev/null | tail -n 1)"
 	if [ -n "$line" ]; then echo "$line" | cut -f2-; return 0; fi
 	[ "$GEO" = 1 ] || return 1
-	json="$(fetch "http://ip-api.com/json/$ip?fields=status,country,countryCode,city,lat,lon,isp,org,as")" || return 1
-	[ "$(jstr "$json" status)" = success ] || return 1
-	asn="$(jstr "$json" as)"; asn="${asn%% *}"
-	line="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$(jstr "$json" countryCode)" "$(jstr "$json" country)" \
-		"$(jstr "$json" city)" "$(jnum "$json" lat)" "$(jnum "$json" lon)" "$(jstr "$json" isp)" "$(jstr "$json" org)" "$asn")"
+	if ! line="$(geo_ranges "$ip")" || [ -z "$line" ]; then
+		json="$(fetch "https://ipwho.is/$ip?fields=success,country,country_code,city,latitude,longitude,connection")" || return 1
+		case "$json" in *'"success":true'*) ;; *) return 1 ;; esac
+		asn="$(jnum "$json" asn)"; [ -n "$asn" ] && asn="AS$asn"
+		line="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$(jstr "$json" country_code)" "$(jstr "$json" country)" \
+			"$(jstr "$json" city)" "$(jnum "$json" latitude)" "$(jnum "$json" longitude)" "$(jstr "$json" isp)" "$(jstr "$json" org)" "$asn")"
+	fi
 	printf '%s\t%s\n' "$ip" "$line" >> "$DATA/geo.cache"
 	# the cache lives on flash: keep the newest 2000 servers once it passes 3000
 	[ "$(awk 'END { print NR }' "$DATA/geo.cache")" -gt 3000 ] && tail -n 2000 "$DATA/geo.cache" > "$DATA/geo.cache.tmp" && mv -f "$DATA/geo.cache.tmp" "$DATA/geo.cache"
@@ -3122,7 +3143,9 @@ linetest_run() { # job-id -> the result as JSON
 # ---- what the dashboard's buttons run (through LuCI's rpcd backend, /usr/libexec/rpcd/luci.matchwatch)
 # ---- updating from the project's page on GitHub. Nothing is contacted until the owner asks.
 # dist/version there holds one line: the version, then the SHA-256 of the installer beside it.
-UPDATE_URL="${MW_UPDATE_URL:-https://raw.githubusercontent.com/ItsGix/matchwatch/main/dist}"
+# The stable branch since 0.49.0: a release is a tested commit that branch is moved to, with a tag. Routers
+# on older versions still read main, so main's dist/ must stay installable until they have updated once.
+UPDATE_URL="${MW_UPDATE_URL:-https://raw.githubusercontent.com/ItsGix/matchwatch/stable/dist}"
 ver_newer() { # a b : true when a is a later version than b
 	echo "$1 $2" | awk '{ split($1, a, "."); split($2, b, "."); for (i = 1; i <= 3; i++) { if (a[i] + 0 > b[i] + 0) exit 0; if (a[i] + 0 < b[i] + 0) exit 1 } exit 1 }'
 }
@@ -4676,7 +4699,7 @@ function rough_early(f, kd,    all, lost, late, frz, bad, why) {
 	lost = 100 * S_lost[kd] / all; late = 100 * S_late[kd] / all
 	frz = S_frz[kd] + 0; bad = (S_win[kd] > 0) ? 100 * S_bad[kd] / S_win[kd] : 0
 	why = ""
-	if (lost >= 3) why = sprintf("%.0f%% of updates missing", lost)
+	if (lost >= 3) why = sprintf("about %.0f%% of updates seem to be missing", lost)
 	if (late >= 8) why = why (why == "" ? "" : ", ") sprintf("%.0f%% of updates late", late)
 	if (frz >= 2) why = why (why == "" ? "" : ", ") frz " freezes"
 	if (why == "" && bad >= 50) why = "rough for half of its first half minute"
@@ -5146,7 +5169,7 @@ function snap_wipe(f,    i, d, di) {
 
 function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel, dlate, dlost, dclump, dfrz, dstut, dbad, p10,
 		uhz, unom, ujit, ujrel, ustall, uhitch, upp, s_srv, s_route, s_line, s_pc, s_lan, overall, rating, reliable,
-		wsum, w, i, kk, mk, msum, dj, df, trl, code, vtext, farkind, route_ign, s_route_shown, line_ign, s_line_shown, s_pc_shown, pc_low, loc, rep, out, ip, when, note, avg, sumfile, wan_avg,
+		wsum, w, i, kk, mk, msum, dj, df, trl, code, vtext, farkind, route_ign, s_route_shown, line_ign, s_line_shown, conf, cwhy, s_pc_shown, pc_low, loc, rep, out, ip, when, note, avg, sumfile, wan_avg,
 		y_srv, y_route, y_line, y_pc) {
 	kd = f SUBSEP "D"; ku = f SUBSEP "U"
 	ip = F_rip[f]
@@ -5214,7 +5237,9 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	WN = 0
 	why_add(clamp((djrel - 5) * 1.5, 0, 30), sprintf("Uneven timing: jitter was %.0f%% of one update", djrel))
 	why_add(clamp((dlate + dclump) * 4, 0, 25), sprintf("%.1f%% of updates came late or in clumps", dlate + dclump))
-	why_add(clamp(dlost * 12, 0, 35), sprintf("%.2f%% of updates went missing", dlost))
+	# "seem to": the router sees gaps, not what the server sent (0.49.0). Three wrong scores in one week were
+	# this figure stated as fact when it was a reading of the gaps.
+	why_add(clamp(dlost * 12, 0, 35), sprintf("%.2f%% of updates seem to be missing", dlost))
 	why_add(clamp(dstut * p10 / 10 * 2, 0, 30), plural(dstut, "stutter") " over 50 ms")
 	why_add(clamp(dfrz * p10 * 5, 0, 20), plural(dfrz, "freeze") " over 100 ms")
 	why_add(clamp((dbad - 5) * 0.4, 0, 20), sprintf("Rough for %.0f%% of the match", dbad))
@@ -5312,6 +5337,17 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	if (code != "pc" && code != "short" && pc_low) vtext = vtext " Your PC also sent unevenly."
 
 	s_line = s_line_shown
+	# How far to trust this (0.49.0): said with the verdict, because a figure read from two minutes of an
+	# unfamiliar stream is not the same thing as one read from fifteen of a steady one. Low: under two minutes,
+	# a port nobody has named, or a match measured after the ping buffer. Medium: under five minutes, a server
+	# with a rhythm or extras of its own that had to be allowed for, or nothing on the way answering probes.
+	conf = "high"; cwhy = ""
+	if (dsec < 300) { conf = "medium"; cwhy = "under five minutes were analysed" }
+	if (S_cad[kd] || S_extra[kd] > 0) { conf = "medium"; cwhy = cwhy (cwhy == "" ? "" : "; ") "this server's stream has habits of its own that were allowed for" }
+	if (s_route_shown == "-" && s_line == "-") { conf = "medium"; cwhy = cwhy (cwhy == "" ? "" : "; ") "nothing on the way answered probes, so the blame cannot be split" }
+	if (dsec < 120) { conf = "low"; cwhy = "under two minutes were analysed" }
+	if (NGP > 0 && kindof(F_rport[f], ip) == "") { conf = "low"; cwhy = cwhy (cwhy == "" ? "" : "; ") "the port has no name, so this may not be a game" }
+	if (PBJ != "") { conf = "low"; cwhy = cwhy (cwhy == "" ? "" : "; ") "measured after the ping buffer" }
 	loc = ""
 	if (PS["city"] != "") loc = PS["city"]
 	if (PS["cc"] != "") loc = (loc != "" ? loc ", " : "") PS["cc"]
@@ -5333,7 +5369,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	rep = rep sprintf("  Timing jitter        %.2f ms  (%.1f%% of one update)\n", djit, djrel)
 	rep = rep sprintf("  Late updates         %.2f%%\n", dlate)
 	rep = rep sprintf("  Arrived in clumps    %.2f%%  (held up on the way, then delivered together)\n", dclump)
-	rep = rep sprintf("  Missing updates      %.2f%%  (lost in transit or never sent)\n", dlost)
+	rep = rep sprintf("  Missing updates      %.2f%%  (estimated from gaps: lost on the way or never sent)\n", dlost)
 	rep = rep sprintf("  Stutters over 50 ms  %d   (%d of them over 100 ms, worst gap %.0f ms)\n", dstut, dfrz, S_worst[kd] + 0)
 	rep = rep sprintf("  Rough stretches      %.0f%% of the match\n", dbad)
 	if (S_cad[kd]) rep = rep sprintf("  Its own rhythm       leaves %.0f%% of its slots empty, never two in a row: not counted as missing\n", 100 * C_2[kd] / (C_1[kd] + C_2[kd] + C_3[kd]))
@@ -5399,7 +5435,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 		dj = dj ",\"lanping\":" jn2(PS["lan_med"]) ",\"lanjit\":" jn2(PS["lan_jit"]) ",\"lanloss\":" jn2(PS["lan_loss"])
 		dj = dj ",\"wanavg\":" jn2(wan_avg) ",\"wanpeak\":" jn2(F_wpk[f] + 0) ",\"wanuppeak\":" jn2(F_wupk[f] + 0) ",\"hops\":" js(PS["hops"])
 		dj = dj ",\"s_server\":" jn2(s_srv) ",\"s_route\":" jn2(s_route) ",\"s_line\":" jn2(s_line) ",\"s_pc\":" jn2(s_pc) ",\"overall\":" overall ",\"rating\":" rating
-		dj = dj ",\"counted\":" reliable ",\"route_ign\":" (route_ign + 0) ",\"line_ign\":" (line_ign + 0) ",\"pc_counted\":" (PCSCORE != 0 ? 1 : 0) ",\"code\":" js(code) ",\"verdict\":" js(vtext) ",\"qos\":" js(PS["qos_state"])
+		dj = dj ",\"counted\":" reliable ",\"route_ign\":" (route_ign + 0) ",\"line_ign\":" (line_ign + 0) ",\"pc_counted\":" (PCSCORE != 0 ? 1 : 0) ",\"code\":" js(code) ",\"conf\":" js(conf) ",\"confwhy\":" js(cwhy) ",\"verdict\":" js(vtext) ",\"qos\":" js(PS["qos_state"])
 		dj = dj ",\"why\":{\"server\":" js(y_srv) ",\"route\":" js(y_route) ",\"line\":" js(y_line) ",\"pc\":" js(y_pc) "}"
 		PBL = -1; for (i = 0; i <= 40; i++) if ((S_pb[kd, i] + 0) > 0) PBL = i
 		if (S_extra[kd] + 0 > 0) dj = dj ",\"extra\":" (S_extra[kd] + 0)
@@ -6471,7 +6507,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.48.8", reloading = false;
+var BUILT = "0.49.0", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -7335,7 +7371,7 @@ function updateLive() {
 	if (L.early) L.sub.appendChild(h("b", { cls: "earlywarn", text: " Rough already: " + L.early + ". Back out if you can." }));
 	L.figs.textContent = "";
 	[["Ping", s.ping == null ? "n/a" : fmt(s.ping, 1), "ms"], ["Server update rate", fmt(s.tick, 0), "per second"], ["Timing jitter", fmt(s.jit, 2), "ms"], ["Late updates", fmt(s.late, 1), "%"],
-	 ["Missing updates", fmt(s.s_lost, 2), "%"], ["Freezes", String(s.s_frz), "over 100 ms"], ["Your PC send rate", fmt(s.uprate, 0), "per second"], ["Your PC pauses", String(s.s_hitch), "over 100 ms"]]
+	 ["Missing updates", fmt(s.s_lost, 2), "% (estimated)"], ["Freezes", String(s.s_frz), "over 100 ms"], ["Your PC send rate", fmt(s.uprate, 0), "per second"], ["Your PC pauses", String(s.s_hitch), "over 100 ms"]]
 		.forEach(function (f) { L.figs.appendChild(fig(f[0], f[1], f[2])); });
 	L.marks.textContent = ""; L.marks.appendChild(marksList(s.marks));
 	if (L.ip !== s.ip + isBlocked(s.ip) + isFav(s.ip)) {
@@ -7662,6 +7698,8 @@ function pageMatch(id) {
 			h("div", { cls: "score" }, h("b", { cls: sc }, String(m.overall), h("small", "/100")), h("span", { cls: sc, text: grade(m.overall) }))));
 		view.appendChild(gbox);
 		view.appendChild(h("p", { cls: "lede", text: m.verdict }));
+		// how far to trust it (0.49.0); matches from before carry no "conf" and say nothing
+		if (m.conf) view.appendChild(h("p", { cls: "note", text: "Confidence: " + m.conf + (m.confwhy ? " (" + m.confwhy + ")" : m.conf === "high" ? " (a long sample of a steady stream)" : "") + "." }));
 		if (m.outside) {
 			// this match was played on a server outside the places being stayed on: say so, and why it was not turned away
 			var og = m.game || m.label || "this game", why = m.outside === "allowed" ? "You added this server to the pool yourself, so it is always let through."
@@ -7694,7 +7732,7 @@ function pageMatch(id) {
 		var cols = h("div", { cls: "cols" }), b;
 		b = h("div", null, h("h2", "Server rhythm"));
 		b.appendChild(kv([["Update rate", fmt(m.tick, 1) + " per second"], ["Timing jitter", fmt(m.jit, 2) + " ms", full ? fmt(m.jitpct, 1) + "% of one update" : null], ["Late updates", fmt(m.late, 2) + "%"],
-			["Arrived in clumps", fmt(m.clump, 2) + "%", "Held up on the way, then delivered together"], ["Missing updates", fmt(m.lost, 2) + "%", "Lost in transit or never sent"],
+			["Arrived in clumps", fmt(m.clump, 2) + "%", "Held up on the way, then delivered together"], ["Missing updates", fmt(m.lost, 2) + "%", "Estimated from gaps in the stream: lost on the way or never sent. The router cannot see what the server sent"],
 			full ? ["Stutters over 50 ms", String(m.stut), m.worst ? "Worst gap " + m.worst + " ms" : null] : null, ["Freezes over 100 ms", String(m.freeze)], ["Rough stretches", fmt(m.rough, 0) + "% of the match"]]));
 		cols.appendChild(b);
 		b = h("div", null, h("h2", "Route"));
@@ -7803,7 +7841,7 @@ function pageMatches() {
 		view.appendChild(h("div", { cls: "stayform" }, sel));
 	} else gameFilter = "";
 	view.appendChild(h("p", { cls: "sub", text: "Select a match for its full report. Flags is how many moments you marked with \"I felt that\"." }));
-	var heads = [["When"], ["Where"], ["Server"], ["Length"], ["Ping ms", "num"], ["Jitter ms", "num"], ["Missing %", "num"], ["Overall", "num"], ["Finding"], ["Flags", "num"], ["", ""]];
+	var heads = [["When"], ["Where"], ["Server"], ["Length"], ["Ping ms", "num"], ["Jitter ms", "num"], ["Missing % (est.)", "num"], ["Overall", "num"], ["Finding"], ["Flags", "num"], ["", ""]];
 	heads.splice(1, 0, ["Game"]);
 	var t = table(heads);
 	D.hist.forEach(function (m) {

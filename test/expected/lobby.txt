@@ -1,0 +1,6 @@
+END 1794320048 203.0.113.128 overall=100 rating=100 code=clean
+ROUTE           n/a  (neither the server nor the hops before it answer probes)
+SERVER RHYTHM   100/100  Excellent
+START 1794320048 192.168.1.50 -> 203.0.113.128:30120
+YOUR LINE       n/a  (first ISP hop does not answer ping)
+YOUR PC         100/100  Excellent
