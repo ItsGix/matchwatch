@@ -130,6 +130,10 @@ elif sc in ("cadence","cadencelost"):
             i+=1; t+=1/65.0
     else: stream(out,False,60,240,loss=0.09)
     stream(out,True,60,240)
+elif sc=="windingdown":
+    # a clean five-minute match whose server stalls twice in its last four seconds and then stops, with no
+    # move of address, and whose PC pauses once in the same seconds: the match ending, so nothing is counted
+    stream(out,False,60,300,jit=0.0005,freezes=[(296.0,0.17),(298.2,0.15)]); stream(out,True,60,300,stalls=[(298.5,0.3)])
 elif sc=="short":
     stream(out,False,60,22); stream(out,True,60,22)
 out.sort()

@@ -874,15 +874,30 @@ function pause_off(f,    n, b) {
 	if (n >= 2) snap_load(f, (n - 2) % 9)
 	else if (n == 1) snap_load(f, 0)
 }
-function tail_off(f,    i, b, bt, d, k, di, cut) {
+# And an ending with no move (0.48.6): a Rocket League match, clean throughout, had its one "freeze" (167 ms)
+# three seconds before its stream stopped for good, and its PC's one "pause" in the same seconds. A server
+# that dies leaves no gap to count, because no packet follows the silence; what does get counted in the
+# last seconds of a stream that then stops is the server winding the match down. So when anything was
+# counted against either side in the last ten seconds, the session is scored as it stood before them.
+# A match whose last ten seconds were clean, or no worse than the rest of it, is left exactly as it was.
+function tail_off(f,    i, b, bt, d, k, di, cut, kd, ku, mv, bf, tf, tt) {
 	F_tailcut[f] = 0
-	if (!(F_movet[f] > 0) || F_last[f] - F_movet[f] > 30) return
-	cut = F_movet[f] - 10; b = -1; bt = 0
+	mv = (F_movet[f] > 0 && F_last[f] - F_movet[f] <= 30)
+	cut = mv ? F_movet[f] - 10 : F_last[f] - 10; b = -1; bt = 0
 	for (i = 0; i < 9; i++) if (((f, i) in SN_t) && SN_t[f, i] <= cut && SN_t[f, i] > bt) { b = i; bt = SN_t[f, i] }
 	if (b < 0 || SN_win[f, b, "D"] < 6) return
+	kd = f SUBSEP "D"; ku = f SUBSEP "U"
+	if (!mv) {
+		# only where the faults crowd into the ending: five times as thick there as in the match before it.
+		# A match that was rough all through keeps its last seconds, which were no different from the rest
+		bf = SN_frz[f, b, "D"] + SN_stut[f, b, "D"] + SN_lost[f, b, "D"] + SN_frz[f, b, "U"]
+		tf = S_frz[kd] + S_stut[kd] + S_lost[kd] + S_frz[ku] - bf
+		tt = S_ticks[kd] - SN_ticks[f, b, "D"]; if (tt < 1) tt = 1
+		if (tf <= 0 || tf * SN_ticks[f, b, "D"] <= 5 * bf * tt) return
+	}
 	snap_load(f, b)
 	F_tailcut[f] = int(F_last[f] - bt)
-	print "TAIL " F_sid[f] " the last " F_tailcut[f] " s not scored: the match ended and the game moved on"
+	print "TAIL " F_sid[f] " the last " F_tailcut[f] " s not scored: " (mv ? "the match ended and the game moved on" : "the match was ending")
 }
 function snap_wipe(f,    i, d, di) {
 	for (i = 0; i < 9; i++) { delete SN_t[f, i]; for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; delete SN_ticks[f, i, d]; delete SN_late[f, i, d]; delete SN_lost[f, i, d]; delete SN_dly[f, i, d]; delete SN_gaps[f, i, d]; delete SN_frz[f, i, d]; delete SN_stut[f, i, d]; delete SN_dev[f, i, d]; delete SN_devn[f, i, d]; delete SN_win[f, i, d]; delete SN_bad[f, i, d]; delete SN_worst[f, i, d]; delete SN_rn[f, i, d]; delete SN_extra[f, i, d] } }
