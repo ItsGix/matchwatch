@@ -140,6 +140,36 @@ def main():
         check("a second change made while the first is loading is carried out too", began and FRA in s.get("away", []) and LON not in s.get("away", []), (began, again, s.get("away")))
         check("and nothing is left waiting", not os.path.exists(os.path.join(run, "away.again")) and not os.path.exists(os.path.join(run, "away.lock")))
         mw("stay", "off"); settle(); setconf(1)
+        # 8c. too far away to be inside a highest ping (0.53.0). Ashburn is 5,900 km from a London that answers
+        # in 4 ms, so its ping is 50 ms at the least; Dublin is near enough for anything; neither is within
+        # 250 km of a measured datacentre, so neither has a ping that is known
+        FAR, NEAR = "198.18.40.0/24", "198.18.50.0/24"
+        rc0 = open(os.path.join(data, "ranges.cache"), encoding="utf-8").read(); cc0 = open(os.path.join(data, "cities.cache"), encoding="utf-8").read(); gc0 = open(os.path.join(data, "geo.cache"), encoding="utf-8").read()
+        put("ranges.cache", rc0 + FAR + T + "US" + T + "Ashburn" + T + "Vultr" + T + "\n" + NEAR + T + "IE" + T + "Dublin" + T + "Vultr" + T + "\n")
+        put("cities.cache", cc0 + "Ashburn|US\t39.04\t-77.49\nDublin|IE\t53.35\t-6.26\n")
+        put("geo.cache", gc0 + "198.18.6.10\tUS\tUnited States\tAshburn\t39.04\t-77.49\tVultr\tVultr Holdings LLC\tAS20473\n")
+        def table(v):
+            now = str(int(time.time()))
+            put("regions.tsv", "".join(T.join(x) + "\n" for x in (
+                ("lon-gb", "London", "GB", "Europe", "51.51", "-0.13", "203.0.113.101", "4.1", "0.2", "4", now) + v,
+                ("fra-de", "Frankfurt", "DE", "Europe", "50.11", "8.68", "203.0.113.101", "14.8", "0.2", "4", now) + v)))
+        setconf(0); table(("1",))
+        out = mw("pingrange", "0", "40"); settle(); s = sets()
+        check("a highest ping turns away a range too far away to be inside it", FAR in s.get("away", []), (out[-200:], s.get("away")))
+        check("and not one that is near enough, nor the ones whose ping is known and inside", not any(x in s.get("away", []) for x in (NEAR, LON, FRA, PAR)), s.get("away"))
+        mw("_lobby", "198.18.6.10", "44998", "192.168.1.50", "first"); s = sets()
+        lj = open(os.path.join(run, "www", "lobby.json")).read() if os.path.exists(os.path.join(run, "www", "lobby.json")) else ""
+        check("a single server there is turned away too, and the page says it is by distance", "198.18.6.0/24" in s.get("blocked", []) and "by distance alone" in lj, (s.get("blocked"), lj[:300]))
+        mw("unblock", "198.18.6.0/24")
+        mw("pingrange", "0", "60"); settle(); s = sets()
+        check("a highest ping it could be inside leaves it alone", FAR not in s.get("away", []), s.get("away"))
+        mw("pingrange", "45", "0"); settle(); s = sets()
+        check("a lowest ping alone rules nothing out by distance", FAR not in s.get("away", []) and NEAR not in s.get("away", []), s.get("away"))
+        mw("pingrange", "off"); settle(); table(())
+        mw("pingrange", "0", "40"); settle(); s = sets()
+        check("a table from before 0.53.0, with nothing vouched for, rules nothing out", FAR not in s.get("away", []), s.get("away"))
+        mw("pingrange", "off"); settle(); setconf(1)
+        put("ranges.cache", rc0); put("cities.cache", cc0); put("geo.cache", gc0); os.remove(os.path.join(data, "regions.tsv"))
         # 9. a list in Amazon's form, read into ranges with the cities of aws.list
         put("geofeeds.local", "Test Cloud|https://example.invalid/aws.json|some game|9000-9100|aws,matches\n")
         mw("ranges", "refresh"); rc = sorted(l for l in open(os.path.join(data, "ranges.cache"), encoding="utf-8").read().split("\n") if l)

@@ -63,7 +63,7 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.52.1"
+VERSION="0.53.0"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -914,6 +914,58 @@ regions_export() {
 # fifth of a second (about fifteen pings a second at the most), any that did not give all four replies is
 # asked once more, more slowly, and the lower ping of the two is taken. One that still gives no answer
 # keeps what it measured last time, for a week: a datacentre does not move.
+# ---- too far away to be inside a ping (0.53.0)
+# A ping range could only judge a server whose ping it knew, and it knew one within 250 km of a measured
+# datacentre. With Google's and Amazon's lists that left most of the world let in: "40 ms or less" let in
+# Amazon's ranges in Virginia, Hong Kong and Cape Town. Some of those can be ruled out with no guessing.
+# No reply comes back faster than light in glass fibre, about 100 km for each ms of ping. So a datacentre
+# that answers in p ms is within 100 x p km of this router, and a place d km from that datacentre is at
+# least d - 100 x p km from here: its ping is at least d / 100 - p ms, whatever the route. FSLACK ms are
+# taken off as well, for a place that is not exactly where its list says and for fibre a little faster than
+# the round figure. That floor only ever says "too far for the highest ping"; nothing like it exists for a
+# lowest ping, and a server that is near enough and not known is still let in.
+# BusyBox awk is often built without maths functions, so cosine is a series (to x^14, good to eight places)
+# and distances are compared by the cosine of their angle, which needs no inverse. One copy for the three
+# awk programs here; report.awk has its own.
+FSLACK=5
+GEO_AWK='
+function cosr(x,   y, s) {
+	if (x < 0) x = -x
+	x -= 6.283185307179586 * int(x / 6.283185307179586)
+	if (x > 3.141592653589793) x = 6.283185307179586 - x
+	s = 1; if (x > 1.5707963267948966) { x = 3.141592653589793 - x; s = -1 }
+	y = x * x
+	return s * (1 - y / 2 * (1 - y / 12 * (1 - y / 30 * (1 - y / 56 * (1 - y / 90 * (1 - y / 132 * (1 - y / 182)))))))
+}
+function sind(d) { return cosr((90 - d) * 0.017453292519943295) }
+function cosdg(d) { return cosr(d * 0.017453292519943295) }
+function dotll(a1, o1, a2, o2) { return sind(a1) * sind(a2) + cosdg(a1) * cosdg(a2) * cosdg(o1 - o2) }
+function farther(dot, km) { return (km < 20000 && dot < cosr(km / 6371)) }
+function arckm(dot,   lo, hi, m, i) { lo = 0; hi = 3.141592653589793; for (i = 0; i < 26; i++) { m = (lo + hi) / 2; if (cosr(m) > dot) lo = m; else hi = m } return lo * 6371 }
+'
+# The floor is only as good as the table. A ping host that is not where its line says (one that answers
+# from the nearest of many sites, say, added by hand or from a share file) would rule out half the world.
+# Physics gives the check: two datacentres that answer in p and q ms cannot be further apart than
+# 100 x (p + q) km. Where two are, one of them is wrong; the one at odds with the most others goes, and
+# where there is no telling which, both. What is left gets a 1 in a twelfth column and only those are
+# reasoned from. A table from before 0.53.0 has no such column, and nothing is ruled out by it.
+regions_vouch() { # the table on standard input -> the same with the twelfth column
+	awk -F'\t' -v sl="$FSLACK" "$GEO_AWK"'
+		function gone(w,   j) { ok[w] = 0; for (j = 1; j <= n; j++) if (ok[j] && ((w, j) in X)) c[j]-- }
+		NF >= 11 { n++; for (i = 1; i <= 11; i++) L[n, i] = $i; ok[n] = ($8 ~ /^[0-9.]+$/ && $5 ~ /^-?[0-9.]+$/ && $6 ~ /^-?[0-9.]+$/) ? 1 : 0; c[n] = 0 }
+		END {
+			for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++)
+				if (ok[i] && ok[j] && farther(dotll(L[i, 5], L[i, 6], L[j, 5], L[j, 6]), 100 * (L[i, 8] + L[j, 8] + sl))) { X[i, j] = 1; X[j, i] = 1; c[i]++; c[j]++ }
+			for (;;) {
+				w = 0; for (i = 1; i <= n; i++) if (ok[i] && c[i] > 0 && (!w || c[i] > c[w])) w = i
+				if (!w) break
+				m = c[w]; nt = 0
+				for (j = 1; j <= n; j++) if (ok[j] && ((w, j) in X) && c[j] >= m) T[++nt] = j
+				gone(w); for (k = 1; k <= nt; k++) if (ok[T[k]]) gone(T[k])
+			}
+			for (i = 1; i <= n; i++) { s = L[i, 1]; for (k = 2; k <= 11; k++) s = s "\t" L[i, k]; print s "\t" ok[i] }
+		}'
+}
 region_ping() { # file code city cc area lat lon host : one row of the table
 	local out ip
 	out="$(ping -c 4 -W 1 "$8" 2>/dev/null)"
@@ -932,10 +984,19 @@ regions_round() { # folder suffix seconds-between : lines of regions.list on sta
 	wait
 }
 cmd_regions() { # measure | (nothing = show the last measurement)
-	local tmp="$RUN/regions.$$" code rest again
+	local tmp="$RUN/regions.$$" code rest again i
 	touch "$DATA/sessions.tsv"
 	if [ "$1" = measure ] || [ ! -s "$DATA/regions.tsv" ]; then
 		[ -f "$LIB/regions.list" ] || die "missing $LIB/regions.list"
+		mkdir -p "$RUN"
+		# one measurement at a time (0.53.0): two at once are twice the pings a second, which is what a firewall's
+		# limit takes replies from. A second asker waits for the first and is shown what it found.
+		if [ $(( $(date +%s) - $(mm_num "$(cat "$RUN/regions.lock" 2>/dev/null)") )) -lt 60 ]; then
+			i=0; while [ -f "$RUN/regions.lock" ] && [ "$i" -lt 15 ]; do sleep 1; i=$((i + 1)); done
+			awk -v MODE=regions_txt -v REG="$DATA/regions.tsv" $(stay_vars) -f "$LIB/report.awk" "$DATA/sessions.tsv"
+			return 0
+		fi
+		date +%s > "$RUN/regions.lock"
 		rm -rf "$tmp"; mkdir -p "$tmp"; touch "$DATA/regions.tsv"
 		regions_round "$tmp" "" 0.2 <<EOF
 $(cat "$LIB/regions.list" "$DATA/regions.local" 2>/dev/null)
@@ -962,16 +1023,25 @@ EOF
 					if (N[c] == 0 && (c in OP)) { I[c] = OI[c]; P[c] = OP[c]; J[c] = OJ[c]; t = OT[c] }   # no answer: what it was last time
 					print a[1], a[2], a[3], a[4], a[5], a[6], I[c], P[c], J[c], N[c], t
 				}
-			}' "$DATA/regions.tsv" "$tmp"/* > "$DATA/regions.tsv.tmp" 2>/dev/null && [ -s "$DATA/regions.tsv.tmp" ] && mv -f "$DATA/regions.tsv.tmp" "$DATA/regions.tsv"
-		rm -rf "$tmp" "$DATA/regions.tsv.tmp"
+			}' "$DATA/regions.tsv" "$tmp"/* 2>/dev/null | regions_vouch > "$DATA/regions.tsv.tmp" 2>/dev/null && [ -s "$DATA/regions.tsv.tmp" ] && mv -f "$DATA/regions.tsv.tmp" "$DATA/regions.tsv"
+		rm -rf "$tmp" "$DATA/regions.tsv.tmp" "$RUN/regions.lock"
 		regions_export
 		if [ -s "$DATA/pingrange" ] && [ "$(ping_sig)" != "$(cat "$RUN/ping.sig" 2>/dev/null)" ]; then ( stay_apply >/dev/null 2>&1 & ); fi
 	fi
 	awk -v MODE=regions_txt -v REG="$DATA/regions.tsv" $(stay_vars) -f "$LIB/report.awk" "$DATA/sessions.tsv"
 }
-regions_stale() { # true when there is no measurement, or the newest of it is over six hours old
+regions_stale() { # true when there is no measurement, the newest of it is over six hours old, or it is from before 0.53.0
 	[ -s "$DATA/regions.tsv" ] || return 0
+	awk -F'\t' 'NF >= 12 { f = 1 } END { exit !f }' "$DATA/regions.tsv" || return 0
 	[ $(( $(date +%s) - $(mm_num "$(awk -F'\t' '$11 + 0 > m { m = $11 + 0; s = $11 } END { print s }' "$DATA/regions.tsv")") )) -gt 21600 ]
+}
+
+# With a ping range set the table is what servers are judged by, so it is kept fresh by the clock too
+# (0.53.0): once a minute, measured again when it is six hours old and nobody is playing. It was only
+# measured at a start of the service, after a match and at a press.
+reg_check() {
+	[ -s "$DATA/pingrange" ] && regions_stale && mm_idle || return 0
+	cmd_regions measure >/dev/null 2>&1
 }
 
 # ---- turn whole regions away ahead of time
@@ -1053,7 +1123,15 @@ ranges_cities() { # put every city named in the lists on the map, once: "city|CC
 }
 ranges_outside() { # addresses of matches in progress -> the ranges that lie outside every place in the pool, or outside the ping range
 	touch "$DATA/stay" "$DATA/regions.tsv" "$DATA/cities.cache"; ping_load
-	awk -F'\t' -v LIVE="$1" -v LO="$PLO" -v HI="$PHI" -v REG="$DATA/regions.tsv" '
+	awk -F'\t' -v LIVE="$1" -v LO="$PLO" -v HI="$PHI" -v SL="$FSLACK" -v REG="$DATA/regions.tsv" "$GEO_AWK"'
+		# too far from a datacentre whose ping is vouched for to be inside the highest ping, whatever the route
+		# (0.53.0; the same test as ping_floor, and too_far in report.awk)
+		function toofar(la, lo,   i, s, c, k) {
+			k = la "," lo; if (k in TF) return TF[k]
+			s = sind(la); c = cosdg(la); TF[k] = 0
+			for (i = 1; i <= nf; i++) if (s * F1[i] + c * F2[i] * cosdg(lo - F3[i]) < F4[i]) { TF[k] = 1; break }
+			return TF[k]
+		}
 		function ipn(s,   a) { split(s, a, "."); return ((a[1] * 256 + a[2]) * 256 + a[3]) * 256 + a[4] }
 		# the measured ping of the nearest datacentre within 250 km, or "" when none is that near
 		function est(la, lo,   i, x, x2, cs, dy, dx, d, bd, b) {
@@ -1066,7 +1144,8 @@ ranges_outside() { # addresses of matches in progress -> the ranges that lie out
 			return b
 		}
 		BEGIN { nl = split(LIVE, L, " ")
-			if (LO + 0 > 0 || HI + 0 > 0) { while ((getline l < REG) > 0) { if (split(l, r, "\t") >= 8 && r[8] ~ /^[0-9.]+$/ && r[5] ~ /^-?[0-9.]+$/) { nr++; RA[nr] = r[5]; RO[nr] = r[6]; RP[nr] = r[8] } } close(REG) } }
+			if (LO + 0 > 0 || HI + 0 > 0) { while ((getline l < REG) > 0) { if (split(l, r, "\t") >= 8 && r[8] ~ /^[0-9.]+$/ && r[5] ~ /^-?[0-9.]+$/) { nr++; RA[nr] = r[5]; RO[nr] = r[6]; RP[nr] = r[8]
+				if (HI + 0 > 0 && r[12] == 1 && r[6] ~ /^-?[0-9.]+$/ && 100 * (HI + r[8] + SL) < 20000) { nf++; F1[nf] = sind(r[5]); F2[nf] = cosdg(r[5]); F3[nf] = r[6]; F4[nf] = cosr(100 * (HI + r[8] + SL) / 6371) } } } close(REG) } }
 		FILENAME == ARGV[1] { if (NF >= 4) { n++; for (i = 1; i <= 5; i++) SP[n, i] = $i; if ($5 == "" || $5 == "-") hascity = 1 } next }
 		FILENAME == ARGV[2] { C[$1] = $2 "\t" $3; next }
 		$6 == "p" { next }      # a host no game is known on: it only says where a server is
@@ -1082,7 +1161,7 @@ ranges_outside() { # addresses of matches in progress -> the ranges that lie out
 			}
 			out = 0
 			if (n > 0 && !ok && !(lat == "-" && hascity)) out = 1          # a place not known could be inside a city in the pool: left alone
-			if (!out && nr > 0 && lat != "-") { e = est(lat, lon); if (e != "" && ((LO > 0 && e + 0 < LO) || (HI > 0 && e + 0 > HI))) out = 1 }
+			if (!out && nr > 0 && lat != "-") { e = est(lat, lon); if (e != "") { if ((LO > 0 && e + 0 < LO) || (HI > 0 && e + 0 > HI)) out = 1 } else if (nf > 0 && toofar(lat, lon)) out = 1 }
 			if (!out) next
 			split($1, pr, "/"); base = ipn(pr[1]); size = 2 ^ (32 - pr[2])
 			for (i = 1; i <= nl; i++) { v = ipn(L[i]); if (v >= base && v < base + size) next }   # never cut off a match in progress
@@ -1401,7 +1480,8 @@ outside_stay() { # lat lon cc : true when a server is outside every place in the
 # The ping has to be known beforehand, because measuring as the game joins lets it join and then throws
 # the player out. Two sources: the lowest ping of your own matches on that address block, and otherwise
 # the measured ping of the nearest datacentre in the regions table, within 250 km. A server with neither
-# is let in. Never guess: a wrong guess turns away the wrong region.
+# is let in, unless a highest ping is set and the server is too far away to be inside it whatever the route
+# (0.53.0, ping_floor). Never guess: a wrong guess turns away the wrong region.
 staying() { [ -s "$DATA/stay" ] || [ -s "$DATA/pingrange" ]; }
 ping_load() { # sets PLO and PHI; false when no range is set
 	PLO=0; PHI=0
@@ -1430,29 +1510,42 @@ ping_known() { # ip lat lon -> the ping in ms known for that server beforehand, 
 		index($5, p) == 1 && ($21 == "server" || $21 == "serverudp") && $22 ~ /^[0-9.]+$/ && $22 > 0 { if (own == "" || $22 + 0 < own + 0) own = $22 }
 		END { if (own != "") print own; else if (near != "") print near }' "$DATA/regions.tsv" "$DATA/sessions.tsv"
 }
+ping_floor() { # lat lon [highest] -> the least the ping to that place can be, in whole ms, then 1 when that is over the highest; nothing when it cannot be told
+	awk -F'\t' -v a="$1" -v b="$2" -v hi="$3" -v sl="$FSLACK" "$GEO_AWK"'
+		BEGIN { if (a !~ /^-?[0-9.]+$/ || b !~ /^-?[0-9.]+$/) exit }
+		$12 == 1 && $8 ~ /^[0-9.]+$/ && $5 ~ /^-?[0-9.]+$/ && $6 ~ /^-?[0-9.]+$/ { f = arckm(dotll(a, b, $5, $6)) / 100 - $8 - sl; if (!n++ || f > m) m = f }
+		END { if (n) print int(m > 0 ? m : 0), ((hi + 0 > 0 && m > hi + 0) ? 1 : 0) }' "$DATA/regions.tsv" 2>/dev/null
+}
 ping_outside() { awk -v p="$1" -v lo="$PLO" -v hi="$PHI" 'BEGIN { exit !((lo > 0 && p + 0 < lo) || (hi > 0 && p + 0 > hi)) }'; }
 # Is this server to be turned away? Afterwards OUT_WHY says which test it failed (place or ping) and
 # OUT_PING the ping that was known. With "measure" a ping that is not known is measured now: only for a
-# strict game, whose packets are being held anyway.
+# strict game, whose packets are being held anyway. OUT_FAR is 1 when the ping was not known and the
+# server is too far away to be inside the highest ping; OUT_PING is then the least it can be.
 outside_pool() { # lat lon cc ip [measure]
 	local p
-	OUT_WHY=""; OUT_PING=""
+	OUT_WHY=""; OUT_PING=""; OUT_FAR=""
 	if [ -s "$DATA/stay" ] && outside_stay "$1" "$2" "$3"; then OUT_WHY=place; return 0; fi
 	ping_load || return 1
 	p="$(ping_known "$4" "$1" "$2")"
 	if [ -z "$p" ] && [ "$5" = measure ]; then p="$(ping -c 2 -W 1 "$4" 2>/dev/null | sed -n 's/.*time=\([0-9.]*\).*/\1/p' | sort -n | head -n 1)"; fi
-	[ -n "$p" ] || return 1
+	if [ -z "$p" ]; then
+		[ "$PHI" -gt 0 ] || return 1
+		p="$(ping_floor "$1" "$2" "$PHI")"
+		case "$p" in *" 1") OUT_WHY=ping; OUT_FAR=1; OUT_PING="${p% *}"; return 0 ;; esac
+		return 1
+	fi
 	OUT_PING="$p"
 	if ping_outside "$p"; then OUT_WHY=ping; return 0; fi
 	return 1
 }
 out_words() { # why the last server was turned away, for the log and the Live page
-	if [ "$OUT_WHY" = ping ]; then ping_load; echo "its ping is about ${OUT_PING%.*} ms and you are only letting in $(ping_words)"
+	if [ "$OUT_WHY" = ping ] && [ "$OUT_FAR" = 1 ]; then ping_load; echo "it is too far away for $(ping_words): by distance alone its ping is at least $OUT_PING ms"
+	elif [ "$OUT_WHY" = ping ]; then ping_load; echo "its ping is about ${OUT_PING%.*} ms and you are only letting in $(ping_words)"
 	else echo "you are staying on $(stay_names)"; fi
 }
 ping_sig() { # the datacentres inside the range, as one word: when it changes, what is turned away has to be worked out again
 	ping_load || { echo off; return; }
-	awk -F'\t' -v lo="$PLO" -v hi="$PHI" '$8 ~ /^[0-9.]+$/ && !((lo > 0 && $8 + 0 < lo) || (hi > 0 && $8 + 0 > hi)) { s = s $1 "," } END { print lo "-" hi ":" s }' "$DATA/regions.tsv" 2>/dev/null
+	awk -F'\t' -v lo="$PLO" -v hi="$PHI" '$8 ~ /^[0-9.]+$/ && !((lo > 0 && $8 + 0 < lo) || (hi > 0 && $8 + 0 > hi)) { s = s $1 "," } $12 == 1 && $8 ~ /^[0-9.]+$/ { nv++; if (m == "" || $8 + 0 < m) m = $8 + 0 } END { print lo "-" hi ":" s ((hi > 0 && nv) ? ":" int((m + 2.5) / 5) : "") }' "$DATA/regions.tsv" 2>/dev/null
 }
 # When the places or the ping range were last changed, 0 for neither set (0.47.6). The page sets it beside
 # the time the game last measured its pings: a game goes on choosing from what it measured before the change.
@@ -1500,7 +1593,7 @@ cmd_pingrange() { # <lowest ms> <highest ms> | off | (nothing = status)
 				n="$(stay_apply)"
 				echo "$n address block(s) you have played on are turned away now; others are turned away as the game tries them."
 			fi
-			echo "A server is judged by the lowest ping of your own matches on it, or else by the nearest measured datacentre within 250 km. One whose ping is not known is let in. Favourites follow the same rule unless you add them to the pool." ;;
+			echo "A server is judged by the lowest ping of your own matches on it, or else by the nearest measured datacentre within 250 km. One whose ping is not known is let in, unless you set a highest ping and it is too far away to be inside it: no reply comes back faster than light in fibre, about 100 km for each ms. Favourites follow the same rule unless you add them to the pool." ;;
 	esac
 }
 # turn a city name into coordinates (Open-Meteo geocoding; sends only the name typed). prints: name, CC <tab> lat <tab> lon
@@ -4004,7 +4097,7 @@ cmd_run() {
 	( sleep 20; regions_stale && cmd_regions measure >/dev/null 2>&1 ) &
 	# match mode: once a minute, see that the queues are still at the speeds they should be. A fresh
 	# process each time, so switching match mode on or off from the dashboard needs no restart of this one.
-	( sleep 90; while :; do "$SELF" _mmcheck >/dev/null 2>&1; "$SELF" _pbcheck >/dev/null 2>&1; "$SELF" _stagecheck >/dev/null 2>&1; sleep 60; done ) >/dev/null 2>&1 &
+	( sleep 90; while :; do "$SELF" _mmcheck >/dev/null 2>&1; "$SELF" _pbcheck >/dev/null 2>&1; "$SELF" _stagecheck >/dev/null 2>&1; "$SELF" _regcheck >/dev/null 2>&1; sleep 60; done ) >/dev/null 2>&1 &
 	MPID=$!
 	# started before the internet port was up (a restart, a power cut with the modem still waking): keep
 	# looking, and tell the dashboard once it is there. The engine picks the port up from wan.if.
@@ -4366,6 +4459,9 @@ cmd_doctor() {
 		if have "$c"; then echo "  ok       $c"; else echo "  missing  $c (optional: $( [ "$c" = nft ] && echo blocking || echo route tracing ))"; fi
 	done
 	if have uclient-fetch || have curl || have wget; then echo "  ok       web fetch (location lookups, notifications)"; else echo "  missing  uclient-fetch/curl/wget (optional)"; fi
+	# a firewall that limits ICMP takes replies from everything measured here; banIP does by default (0.53.0)
+	n="$(nft list chain inet banIP pre-routing 2>/dev/null | sed -n 's/.*icmp.*limit rate over \([0-9]*\)\/second.*/\1/p' | head -n 1)"
+	[ -n "$n" ] && echo "  note     banIP lets in $n ICMP packets a second on the internet port, from every device together. MatchWatch spaces its pings to stay under that; it has dropped $(mm_num "$(nft list counter inet banIP cnt_icmpflood 2>/dev/null | sed -n 's/.*packets \([0-9]*\).*/\1/p')") since it started."
 	find_ifaces; build_filter
 	echo "  Ports:"
 	ports_check | while IFS="$TAB" read -r lvl txt; do
@@ -4480,6 +4576,8 @@ case "$1" in
 	_mmstop) [ "$MATCH_MODE" = 1 ] && mm_set own; rm -f "$RUN/mm.state" ;;
 	_mmcheck) mm_check ;;
 	_stagecheck) stage_check ;;
+	_regcheck) reg_check ;;
+	_floor) ping_load; ping_floor "$2" "$3" "${4:-$PHI}" ;;
 	stage) cmd_stage "$2" ;;
 	_pb) shift; cmd_pb_on "$@" ;;
 	_pbstop) find_ifaces; pb_clear; pb_json ;;
@@ -6325,7 +6423,7 @@ BEGIN {
 	# the ping range, and the measured ping of each datacentre it is judged by
 	if (PINGF != "") { if ((getline l < PINGF) > 0) { split(l, rr, " "); PLO = rr[1] + 0; PHI = rr[2] + 0 } close(PINGF) }
 	PRANGE = (PLO > 0 || PHI > 0)
-	if (PRANGE && REGP != "") { while ((getline l < REGP) > 0) { if (split(l, rr, "\t") >= 8 && rr[8] ~ /^[0-9.]+$/ && rr[5] ~ /^-?[0-9.]+$/) { npr++; PRa[npr] = rr[5]; PRo[npr] = rr[6]; PRp[npr] = rr[8] } } close(REGP) }
+	if (PRANGE && REGP != "") { while ((getline l < REGP) > 0) { if (split(l, rr, "\t") >= 8 && rr[8] ~ /^[0-9.]+$/ && rr[5] ~ /^-?[0-9.]+$/) { npr++; PRa[npr] = rr[5]; PRo[npr] = rr[6]; PRp[npr] = rr[8]; if (PHI > 0 && rr[12] == 1 && rr[6] ~ /^-?[0-9.]+$/) far_add(rr[5], rr[6], rr[8]) } } close(REGP) }
 	load_games(GAMESL); load_games(GAMES)
 	if (GAMESL != "") {
 		l = GAMESL; sub(/games\.local$/, "", l); MGF = l "matchgames"; STKF = l "playing"
@@ -6402,14 +6500,35 @@ function inside(lat, lon, cc,   p) { p = place_of(lat, lon, cc); return (p == ""
 # address block (own), or else the measured ping of the nearest datacentre within 250 km. The same rule as
 # ping_known and ranges_outside in the script; change them together.
 function est_ping(lat, lon,   i, d, bd, b) { b = ""; for (i = 1; i <= npr; i++) { d = km2(lat, lon, PRa[i], PRo[i]); if (d <= 62500 && (b == "" || d < bd)) { bd = d; b = PRp[i] } } return b }
+# Too far away to be inside the highest ping (0.53.0). No reply comes back faster than light in fibre, about
+# 100 km for each ms, so a place d km from a datacentre that answers in p ms has a ping of at least
+# d / 100 - p ms; 5 ms are taken off for a place that is not exactly where its list says. Only datacentres
+# the measurement vouched for (twelfth column) are reasoned from. The same test as toofar and ping_floor in
+# the script, with the same 5 (FSLACK); cosine is a series to x^14, and angles are compared by their cosine.
+function cosr(x,   y, s) {
+	if (x < 0) x = -x
+	x -= 6.283185307179586 * int(x / 6.283185307179586)
+	if (x > 3.141592653589793) x = 6.283185307179586 - x
+	s = 1; if (x > 1.5707963267948966) { x = 3.141592653589793 - x; s = -1 }
+	y = x * x
+	return s * (1 - y / 2 * (1 - y / 12 * (1 - y / 30 * (1 - y / 56 * (1 - y / 90 * (1 - y / 132 * (1 - y / 182)))))))
+}
+function far_add(lat, lon, p,   km) { km = 100 * (PHI + p + 5); if (km >= 20000) return; nfl++; FLs[nfl] = cosr((90 - lat) * 0.017453292519943295); FLc[nfl] = cosr(lat * 0.017453292519943295); FLo[nfl] = lon; FLk[nfl] = cosr(km / 6371) }
+function too_far(lat, lon,   i, s, c, k) {
+	k = lat "," lon; if (k in TFAR) return TFAR[k]
+	s = cosr((90 - lat) * 0.017453292519943295); c = cosr(lat * 0.017453292519943295); TFAR[k] = 0
+	for (i = 1; i <= nfl; i++) if (s * FLs[i] + c * FLc[i] * cosr((lon - FLo[i]) * 0.017453292519943295) < FLk[i]) { TFAR[k] = 1; break }
+	return TFAR[k]
+}
 function ping_out(p) { return ((PLO > 0 && p + 0 < PLO) || (PHI > 0 && p + 0 > PHI)) }
 # Is a server let in? 1 yes, 0 no, "" when that cannot be told or nothing is being filtered.
-# The places and the ping range both have to pass; a ping that is not known passes.
+# The places and the ping range both have to pass; a ping that is not known passes, unless the place is too
+# far away to be inside the highest ping.
 function pool_in(lat, lon, cc, own,   io, e) {
 	io = (nsp == 0) ? (PRANGE ? 1 : "") : inside(lat, lon, cc)
 	if (!PRANGE || (io "") == "0") return io
 	e = known(own) ? own : ((known(lat) && known(lon)) ? est_ping(lat, lon) : "")
-	if (e == "") return io
+	if (e == "") return (nfl > 0 && known(lat) && known(lon) && too_far(lat, lon)) ? 0 : io
 	return ping_out(e) ? 0 : io
 }
 # Labels: name|ports|kind|hosts (see games.list). which_label() gives the first label whose port range
@@ -7480,7 +7599,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.52.1", reloading = false;
+var BUILT = "0.53.0", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -7825,7 +7944,7 @@ function pingSection() {
 	box.appendChild(scale);
 	box.appendChild(h("div", { cls: "stayform pingform" }, h("label", null, h("span", "Lowest ms"), lo), h("label", null, h("span", "Highest ms"), hi), set, pr.on ? act("Remove the range", "pingoff", null, {}) : null));
 	box.appendChild(out);
-	box.appendChild(brief("Only game servers whose ping is inside this range are let in, and the rest are turned away like servers outside your places. Each mark on the line is a datacentre MatchWatch has measured, at its ping; put the ends of the range in the gaps between groups of marks, not on one. Leave a box empty, or pull a handle to its end of the line, for no limit on that side: a highest alone keeps you on near servers, a lowest alone keeps you off them. A server is judged by a ping MatchWatch already has: the lowest of your own matches on it, or else the nearest measured datacentre within 250 km (the table under Regions and games). One whose ping is not known is let in, because measuring it as the game connects would let it connect first. If you also stay on places, a server has to pass both. Single servers you add to the pool are always let in; a favourite is not, unless you add it."));
+	box.appendChild(brief("Only game servers whose ping is inside this range are let in, and the rest are turned away like servers outside your places. Each mark on the line is a datacentre MatchWatch has measured, at its ping; put the ends of the range in the gaps between groups of marks, not on one. Leave a box empty, or pull a handle to its end of the line, for no limit on that side: a highest alone keeps you on near servers, a lowest alone keeps you off them. A server is judged by a ping MatchWatch already has: the lowest of your own matches on it, or else the nearest measured datacentre within 250 km (the table under Regions and games). One whose ping is not known is let in, because measuring it as the game connects would let it connect first; the exception is a highest ping, which also turns away a server too far away to be inside it, since no reply comes back faster than light in fibre, about 100 km for each ms. If you also stay on places, a server has to pass both. Single servers you add to the pool are always let in; a favourite is not, unless you add it."));
 	toSliders(); preview();
 	return box;
 }
@@ -8871,7 +8990,7 @@ function pageServers() {
 			cov.appendChild(brief((c.refusing ? "Whole regions are refused ahead of time for games hosted by " + c.hosts + ": " + c.refused + " of its " + c.known + " address ranges, for your gaming device only. " : "MatchWatch knows where the servers are for games hosted by " + c.hosts + ". ") + "Servers of any other game are turned away one at a time, as the game tries them, and MatchWatch cannot tell in advance whether such a game has servers in your places."));
 		})(D.cov);
 	}
-	if (prg.on && !stays.length) view.appendChild(h("div", { cls: "banner" }, h("p", null, h("b", "Letting in " + pingWords(prg.lo, prg.hi) + ". "), "A game server whose ping is known to be outside that is turned away as the game tries it, wherever it is. One whose ping is not known is let in."), act("Remove the range", "pingoff", null, {})));
+	if (prg.on && !stays.length) view.appendChild(h("div", { cls: "banner" }, h("p", null, h("b", "Letting in " + pingWords(prg.lo, prg.hi) + ". "), "A game server whose ping is known to be outside that is turned away as the game tries it, wherever it is. One whose ping is not known is let in" + (prg.hi ? ", unless it is too far away for " + prg.hi + " ms to be possible." : ".")), act("Remove the range", "pingoff", null, {})));
 	view.appendChild(h("h2", "Map"));
 	view.appendChild(mapSection());
 	// everything that is let in, in one list beside the map: the places, then the single servers

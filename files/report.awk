@@ -27,7 +27,7 @@ BEGIN {
 	# the ping range, and the measured ping of each datacentre it is judged by
 	if (PINGF != "") { if ((getline l < PINGF) > 0) { split(l, rr, " "); PLO = rr[1] + 0; PHI = rr[2] + 0 } close(PINGF) }
 	PRANGE = (PLO > 0 || PHI > 0)
-	if (PRANGE && REGP != "") { while ((getline l < REGP) > 0) { if (split(l, rr, "\t") >= 8 && rr[8] ~ /^[0-9.]+$/ && rr[5] ~ /^-?[0-9.]+$/) { npr++; PRa[npr] = rr[5]; PRo[npr] = rr[6]; PRp[npr] = rr[8] } } close(REGP) }
+	if (PRANGE && REGP != "") { while ((getline l < REGP) > 0) { if (split(l, rr, "\t") >= 8 && rr[8] ~ /^[0-9.]+$/ && rr[5] ~ /^-?[0-9.]+$/) { npr++; PRa[npr] = rr[5]; PRo[npr] = rr[6]; PRp[npr] = rr[8]; if (PHI > 0 && rr[12] == 1 && rr[6] ~ /^-?[0-9.]+$/) far_add(rr[5], rr[6], rr[8]) } } close(REGP) }
 	load_games(GAMESL); load_games(GAMES)
 	if (GAMESL != "") {
 		l = GAMESL; sub(/games\.local$/, "", l); MGF = l "matchgames"; STKF = l "playing"
@@ -104,14 +104,35 @@ function inside(lat, lon, cc,   p) { p = place_of(lat, lon, cc); return (p == ""
 # address block (own), or else the measured ping of the nearest datacentre within 250 km. The same rule as
 # ping_known and ranges_outside in the script; change them together.
 function est_ping(lat, lon,   i, d, bd, b) { b = ""; for (i = 1; i <= npr; i++) { d = km2(lat, lon, PRa[i], PRo[i]); if (d <= 62500 && (b == "" || d < bd)) { bd = d; b = PRp[i] } } return b }
+# Too far away to be inside the highest ping (0.53.0). No reply comes back faster than light in fibre, about
+# 100 km for each ms, so a place d km from a datacentre that answers in p ms has a ping of at least
+# d / 100 - p ms; 5 ms are taken off for a place that is not exactly where its list says. Only datacentres
+# the measurement vouched for (twelfth column) are reasoned from. The same test as toofar and ping_floor in
+# the script, with the same 5 (FSLACK); cosine is a series to x^14, and angles are compared by their cosine.
+function cosr(x,   y, s) {
+	if (x < 0) x = -x
+	x -= 6.283185307179586 * int(x / 6.283185307179586)
+	if (x > 3.141592653589793) x = 6.283185307179586 - x
+	s = 1; if (x > 1.5707963267948966) { x = 3.141592653589793 - x; s = -1 }
+	y = x * x
+	return s * (1 - y / 2 * (1 - y / 12 * (1 - y / 30 * (1 - y / 56 * (1 - y / 90 * (1 - y / 132 * (1 - y / 182)))))))
+}
+function far_add(lat, lon, p,   km) { km = 100 * (PHI + p + 5); if (km >= 20000) return; nfl++; FLs[nfl] = cosr((90 - lat) * 0.017453292519943295); FLc[nfl] = cosr(lat * 0.017453292519943295); FLo[nfl] = lon; FLk[nfl] = cosr(km / 6371) }
+function too_far(lat, lon,   i, s, c, k) {
+	k = lat "," lon; if (k in TFAR) return TFAR[k]
+	s = cosr((90 - lat) * 0.017453292519943295); c = cosr(lat * 0.017453292519943295); TFAR[k] = 0
+	for (i = 1; i <= nfl; i++) if (s * FLs[i] + c * FLc[i] * cosr((lon - FLo[i]) * 0.017453292519943295) < FLk[i]) { TFAR[k] = 1; break }
+	return TFAR[k]
+}
 function ping_out(p) { return ((PLO > 0 && p + 0 < PLO) || (PHI > 0 && p + 0 > PHI)) }
 # Is a server let in? 1 yes, 0 no, "" when that cannot be told or nothing is being filtered.
-# The places and the ping range both have to pass; a ping that is not known passes.
+# The places and the ping range both have to pass; a ping that is not known passes, unless the place is too
+# far away to be inside the highest ping.
 function pool_in(lat, lon, cc, own,   io, e) {
 	io = (nsp == 0) ? (PRANGE ? 1 : "") : inside(lat, lon, cc)
 	if (!PRANGE || (io "") == "0") return io
 	e = known(own) ? own : ((known(lat) && known(lon)) ? est_ping(lat, lon) : "")
-	if (e == "") return io
+	if (e == "") return (nfl > 0 && known(lat) && known(lon) && too_far(lat, lon)) ? 0 : io
 	return ping_out(e) ? 0 : io
 }
 # Labels: name|ports|kind|hosts (see games.list). which_label() gives the first label whose port range

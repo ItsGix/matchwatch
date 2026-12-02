@@ -13,6 +13,10 @@ The table of datacentres the ping range judges by (0.52.1): a datacentre that an
 asked again, one that gives no answer keeps what it measured last time, for a week, and the pings are not
 all sent at once.
 
+Too far away to be inside a ping (0.53.0): a datacentre whose ping is impossible beside the others' is not
+reasoned from, and the least a ping can be by distance alone, worked out by the script with a cosine series,
+is set beside the same figure from Python's own maths for places all over the world.
+
     python test/probe_test.py          exit 1 when something is not as it should be
 
 Everything is invented: documentation addresses, a history of six matches.
@@ -81,13 +85,29 @@ def main():
         open(os.path.join(data, "regions.tsv"), "w", encoding="utf-8", newline="\n").write(
             T.join(("hon-hi-us", "Honolulu", "US", "North America", "21.31", "-157.86", "203.0.113.50", "181.5", "0.4", "4", hour)) + "\n" +
             T.join(("hnd-jp", "Tokyo", "JP", "Asia", "35.68", "139.69", "203.0.113.51", "228.1", "0.5", "4", str(now - 8 * 86400))) + "\n")
+        # and a ping host that is not where its line says: "Sydney", answering in 6 ms like Manchester
+        open(os.path.join(data, "regions.local"), "w", encoding="utf-8", newline="\n").write("zz-far|Sydney copy|AU|Oceania|-33.87|151.21|man-uk-ping.vultr.com\n")
         t0 = time.time()
         out = mw("regions", "measure", late="lon-gb-ping.vultr.com", mute="mad-es-ping.vultr.com", dead="hnd-jp-ping.vultr.com")
         took = time.time() - t0
         reg = {l.split(T)[1]: l.split(T) for l in open(os.path.join(data, "regions.tsv"), encoding="utf-8").read().split("\n") if l}
-        want = sum(1 for l in open(os.path.join(ROOT, "files", "regions.list"), encoding="utf-8") if "|" in l and not l.startswith("#"))
-        g = lambda c: reg.get(c, [""] * 11)
-        check("every datacentre has its line", len(reg) == want and all(len(r) == 11 for r in reg.values()), (len(reg), want, out[-200:]))
+        want = 1 + sum(1 for l in open(os.path.join(ROOT, "files", "regions.list"), encoding="utf-8") if "|" in l and not l.startswith("#"))
+        g = lambda c: reg.get(c, [""] * 12)
+        check("every datacentre has its line", len(reg) == want and all(len(r) == 12 for r in reg.values()), (len(reg), want, out[-200:]))
+        odd = sorted(c for c, r in reg.items() if r[11] != "1")
+        check("a ping host that cannot be where its line says is not reasoned from, nor one with no ping, and every other is", odd == ["Sydney copy", "Tokyo"], odd)
+        # the least a ping can be, by distance alone: the script's figure beside Python's
+        import math
+        def arc(a1, o1, a2, o2):
+            p1, p2, dl = math.radians(a1), math.radians(a2), math.radians(o1 - o2)
+            return 6371 * math.acos(max(-1.0, min(1.0, math.sin(p1) * math.sin(p2) + math.cos(p1) * math.cos(p2) * math.cos(dl))))
+        ok = [r for r in reg.values() if r[11] == "1"]; off = []
+        for la, lo in ((39.04, -77.49), (22.32, 114.17), (-33.92, 18.42), (53.35, -6.26), (-36.85, 174.76), (-17.71, 178.06), (64.15, -21.94), (1.35, 103.82), (51.5, -0.12), (-54.8, -68.3), (71.0, 25.8)):
+            w = max(arc(la, lo, float(r[4]), float(r[5])) / 100 - float(r[7]) - 5 for r in ok)
+            got = mw("_floor", str(la), str(lo), "40").split()
+            if len(got) != 2 or abs(int(got[0]) - max(0, w)) > 1 or (got[1] == "1") != (w > 40 and abs(w - 40) > 0.01): off.append((la, lo, round(w, 2), got))
+        check("the least a ping can be by distance alone agrees with Python's maths, all over the world", off == [], off)
+        check("a place that is not known has no such figure", mw("_floor", "-", "-", "40").strip() == "", mw("_floor", "-", "-", "40"))
         check("three late replies the first time: asked again, and the lower ping taken", g("London")[7] == "4.1" and g("London")[9] == "4", g("London"))
         check("no answer the first time: asked again", g("Madrid")[7] == "28.5" and g("Madrid")[9] == "4", g("Madrid"))
         check("no answer either time: what it measured an hour ago holds, with its own time", g("Honolulu")[7] == "181.5" and g("Honolulu")[9] == "0" and g("Honolulu")[10] == hour, g("Honolulu"))

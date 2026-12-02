@@ -1,6 +1,6 @@
 # MatchWatch
 
-**Tells you why a match felt bad, from your OpenWrt router. v0.52.1 (pre-release)**
+**Tells you why a match felt bad, from your OpenWrt router. v0.53.0 (pre-release)**
 
 ![A match report: the verdict, four scores and the whole match on one chart](docs/match-report.png)
 
@@ -300,7 +300,7 @@ A ping range lets in only game servers whose ping is between a lowest and a high
 
 - Drag the two handles or type the figures. Each mark on the line is a measured datacentre, lit when the range lets it in. Put an end of the range in a gap between groups of marks, not on one.
 - **A highest alone** keeps you on near servers, **a lowest alone** keeps you off them, **both** make a band. With places as well, a server has to pass both.
-- **The ping has to be known before the game connects**, or the game would join and then be thrown out. MatchWatch uses the lowest ping of your own matches on that server's address block, and otherwise the nearest measured datacentre within 250 km. A server whose ping is not known is let in.
+- **The ping has to be known before the game connects**, or the game would join and then be thrown out. MatchWatch uses the lowest ping of your own matches on that server's address block, and otherwise the nearest measured datacentre within 250 km. A server whose ping is not known is let in, unless it is too far away to be inside your highest ping: no reply comes back faster than light in fibre, about 100 km for each ms.
 - **A game's relays are never turned away.** Call of Duty keeps a few packets going to a relay beside its game server; turning that away leaves the game on "connecting to relay".
 - Single servers you added to the pool are always let in.
 
