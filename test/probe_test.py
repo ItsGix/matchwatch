@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 ItsGix
-"""Two of the script's own commands, run for real against the stand-in tools in test/stub (0.51.1).
+"""Three of the script's own commands, run for real against the stand-in tools in test/stub (0.51.1).
 
 Which stop the route is measured to when the server answers nothing: a stop that answers a trace may still
 ignore pings, and the route then had no score at all. The furthest stop that does answer pings is taken.
 
 Removing a match from the history: the line goes, the others stay, the match's record goes, and nothing the
 rewrite worked from is left behind.
+
+The table of datacentres the ping range judges by (0.52.1): a datacentre that answers badly the first time is
+asked again, one that gives no answer keeps what it measured last time, for a week, and the pings are not
+all sent at once.
 
     python test/probe_test.py          exit 1 when something is not as it should be
 
@@ -38,8 +42,8 @@ def main():
     def check(what, ok, got=""):
         print(("ok   " if ok else "FAIL ") + what + ("" if ok else "   got: " + str(got)[:300]))
         if not ok: bad.append(what)
-    def mw(*a, dead=""):
-        env = dict(os.environ, MW_PY=px(sys.executable), MW_CONF=conf, MW_LIB=root + "/files", MW_RUN=run, MW_DATA=data, MW_PING_DEAD=dead,
+    def mw(*a, dead="", mute="", late=""):
+        env = dict(os.environ, MW_PY=px(sys.executable), MW_CONF=conf, MW_LIB=root + "/files", MW_RUN=run, MW_DATA=data, MW_PING_DEAD=dead, MW_PING_MUTE=mute, MW_PING_LATE=late,
                    MW_SELF=root + "/files/matchwatch", PATH=os.path.join(ROOT, "test", "stub") + os.pathsep + os.environ["PATH"])
         if a[0] == "_probe_start":
             # it leaves pings running behind it, which would hold a captured output open for as long as they run
@@ -71,6 +75,27 @@ def main():
         check("a match that is not there removes nothing", left2 == left and "nothing to remove" in out, (left2, out[-200:]))
         over = [f for f in os.listdir(data) if f.startswith("sessions.tsv.")]
         check("nothing the rewrite worked from is left behind", over == [], over)
+        # the table of datacentres. Before: Honolulu measured an hour ago, Tokyo eight days ago. Now London
+        # gives three late replies the first time, Madrid nothing the first time, Honolulu and Tokyo nothing at all
+        now = int(time.time()); hour = str(now - 3600)
+        open(os.path.join(data, "regions.tsv"), "w", encoding="utf-8", newline="\n").write(
+            T.join(("hon-hi-us", "Honolulu", "US", "North America", "21.31", "-157.86", "203.0.113.50", "181.5", "0.4", "4", hour)) + "\n" +
+            T.join(("hnd-jp", "Tokyo", "JP", "Asia", "35.68", "139.69", "203.0.113.51", "228.1", "0.5", "4", str(now - 8 * 86400))) + "\n")
+        t0 = time.time()
+        out = mw("regions", "measure", late="lon-gb-ping.vultr.com", mute="mad-es-ping.vultr.com", dead="hnd-jp-ping.vultr.com")
+        took = time.time() - t0
+        reg = {l.split(T)[1]: l.split(T) for l in open(os.path.join(data, "regions.tsv"), encoding="utf-8").read().split("\n") if l}
+        want = sum(1 for l in open(os.path.join(ROOT, "files", "regions.list"), encoding="utf-8") if "|" in l and not l.startswith("#"))
+        g = lambda c: reg.get(c, [""] * 11)
+        check("every datacentre has its line", len(reg) == want and all(len(r) == 11 for r in reg.values()), (len(reg), want, out[-200:]))
+        check("three late replies the first time: asked again, and the lower ping taken", g("London")[7] == "4.1" and g("London")[9] == "4", g("London"))
+        check("no answer the first time: asked again", g("Madrid")[7] == "28.5" and g("Madrid")[9] == "4", g("Madrid"))
+        check("no answer either time: what it measured an hour ago holds, with its own time", g("Honolulu")[7] == "181.5" and g("Honolulu")[9] == "0" and g("Honolulu")[10] == hour, g("Honolulu"))
+        check("no answer, and last measured over a week ago: no ping", g("Tokyo")[7] == "-", g("Tokyo"))
+        check("one that answers is as before", g("Frankfurt")[7] == "14.8" and g("Frankfurt")[9] == "4" and int(g("Frankfurt")[10] or 0) >= now, g("Frankfurt"))
+        check("the pings are started one after another, not all at once", took >= want * 0.2 - 0.5, took)
+        left = [f for f in os.listdir(run) if f.startswith("regions.")] + [f for f in os.listdir(data) if f.startswith("regions.tsv.")]
+        check("nothing of the measuring is left behind", left == [], left)
     finally:
         # the pings stop when their folder goes
         for i in (1, 2, 3): shutil.rmtree(os.path.join(run, "probe.%d" % i), ignore_errors=True)

@@ -7,7 +7,7 @@
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.52.0"
+VERSION="0.52.1"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -851,37 +851,71 @@ regions_export() {
 	touch "$DATA/sessions.tsv" "$DATA/regions.tsv"
 	awk -v MODE=regions_json -v REG="$DATA/regions.tsv" $(stay_vars) -f "$LIB/report.awk" "$DATA/sessions.tsv" > "$RUN/www/regions.json.tmp" && mv -f "$RUN/www/regions.json.tmp" "$RUN/www/regions.json"
 }
+# The pings are not all sent at once (0.52.1). Twelve at a time were, four times a second apart, and a
+# firewall that limits how many ICMP packets a second it takes in (banIP's default is 25, in bursts of 5)
+# dropped the replies of a third of the datacentres, a different third each time: the table the ping range
+# judges by had holes in it, and once a London of 99.8 ms for a real 4. So one datacentre is started every
+# fifth of a second (about fifteen pings a second at the most), any that did not give all four replies is
+# asked once more, more slowly, and the lower ping of the two is taken. One that still gives no answer
+# keeps what it measured last time, for a week: a datacentre does not move.
+region_ping() { # file code city cc area lat lon host : one row of the table
+	local out ip
+	out="$(ping -c 4 -W 1 "$8" 2>/dev/null)"
+	ip="$(echo "$out" | sed -n '1s/.*(\([0-9.]*\)).*/\1/p')"
+	echo "$out" | sed -n 's/.*time=\([0-9.]*\).*/\1/p' | awk -v c="$2" -v city="$3" -v cc="$4" -v area="$5" -v lat="$6" -v lon="$7" -v ip="$ip" -v now="$(date +%s)" '
+		{ n++; if (min == "" || $1 < min) min = $1; if ($1 > max) max = $1 }
+		END { printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", c, city, cc, area, lat, lon, (ip == "" ? "-" : ip), (n ? sprintf("%.1f", min) : "-"), (n ? sprintf("%.1f", max - min) : "-"), n, now }' > "$1"
+}
+regions_round() { # folder suffix seconds-between : lines of regions.list on standard input
+	local code city cc area lat lon host
+	while IFS="|" read -r code city cc area lat lon host; do
+		case "$code" in ""|"#"*) continue ;; esac
+		region_ping "$1/$code$2" "$code" "$city" "$cc" "$area" "$lat" "$lon" "$host" &
+		sleep "$3" 2>/dev/null || sleep 1
+	done
+	wait
+}
 cmd_regions() { # measure | (nothing = show the last measurement)
-	local tmp="$RUN/regions.$$" code city cc area lat lon host n=0
+	local tmp="$RUN/regions.$$" code rest again
 	touch "$DATA/sessions.tsv"
 	if [ "$1" = measure ] || [ ! -s "$DATA/regions.tsv" ]; then
 		[ -f "$LIB/regions.list" ] || die "missing $LIB/regions.list"
-		mkdir -p "$tmp"
-		while IFS="|" read -r code city cc area lat lon host; do
-			case "$code" in ""|"#"*) continue ;; esac
-			(
-				out="$(ping -c 4 -W 1 "$host" 2>/dev/null)"
-				ip="$(echo "$out" | sed -n '1s/.*(\([0-9.]*\)).*/\1/p')"
-				echo "$out" | sed -n 's/.*time=\([0-9.]*\).*/\1/p' | awk -v c="$code" -v city="$city" -v cc="$cc" -v area="$area" -v lat="$lat" -v lon="$lon" -v ip="$ip" -v now="$(date +%s)" '
-					{ n++; if (min == "" || $1 < min) min = $1; if ($1 > max) max = $1 }
-					END { printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", c, city, cc, area, lat, lon, (ip == "" ? "-" : ip), (n ? sprintf("%.1f", min) : "-"), (n ? sprintf("%.1f", max - min) : "-"), n, now }' > "$tmp/$code"
-			) &
-			n=$((n + 1))
-			[ $((n % 12)) -eq 0 ] && wait
-		done <<EOF
+		rm -rf "$tmp"; mkdir -p "$tmp"; touch "$DATA/regions.tsv"
+		regions_round "$tmp" "" 0.2 <<EOF
 $(cat "$LIB/regions.list" "$DATA/regions.local" 2>/dev/null)
 EOF
-		wait
-		cat "$tmp"/* > "$DATA/regions.tsv.tmp" 2>/dev/null && mv -f "$DATA/regions.tsv.tmp" "$DATA/regions.tsv"
-		rm -f "$tmp"/*; rmdir "$tmp" 2>/dev/null
+		again="$(cat "$LIB/regions.list" "$DATA/regions.local" 2>/dev/null | while IFS="|" read -r code rest; do
+			case "$code" in ""|"#"*) continue ;; esac
+			[ "$(cut -f10 "$tmp/$code" 2>/dev/null)" = 4 ] || echo "$code|$rest"
+		done)"
+		[ -n "$again" ] && regions_round "$tmp" ".2" 0.3 <<EOF
+$again
+EOF
+		awk -F'\t' -v OFS='\t' -v now="$(date +%s)" '
+			FILENAME == ARGV[1] { if ($8 ~ /^[0-9.]+$/ && now - $11 < 604800) { OI[$1] = $7; OP[$1] = $8; OJ[$1] = $9; OT[$1] = $11 } next }
+			NF < 11 { next }
+			!($1 in R) { c = $1; ord[++k] = c; R[c] = $0; I[c] = $7; P[c] = $8; J[c] = $9; N[c] = $10 + 0; next }
+			{	# asked a second time: the lower ping of the two, and the spread of whichever had more replies
+				c = $1
+				if ($10 + 0 > 0 && (N[c] == 0 || $8 + 0 < P[c] + 0)) { P[c] = $8; I[c] = $7 }
+				if ($10 + 0 > N[c]) { J[c] = $9; N[c] = $10 + 0 }
+			}
+			END {
+				for (i = 1; i <= k; i++) {
+					c = ord[i]; split(R[c], a, "\t"); t = a[11]
+					if (N[c] == 0 && (c in OP)) { I[c] = OI[c]; P[c] = OP[c]; J[c] = OJ[c]; t = OT[c] }   # no answer: what it was last time
+					print a[1], a[2], a[3], a[4], a[5], a[6], I[c], P[c], J[c], N[c], t
+				}
+			}' "$DATA/regions.tsv" "$tmp"/* > "$DATA/regions.tsv.tmp" 2>/dev/null && [ -s "$DATA/regions.tsv.tmp" ] && mv -f "$DATA/regions.tsv.tmp" "$DATA/regions.tsv"
+		rm -rf "$tmp" "$DATA/regions.tsv.tmp"
 		regions_export
 		if [ -s "$DATA/pingrange" ] && [ "$(ping_sig)" != "$(cat "$RUN/ping.sig" 2>/dev/null)" ]; then ( stay_apply >/dev/null 2>&1 & ); fi
 	fi
 	awk -v MODE=regions_txt -v REG="$DATA/regions.tsv" $(stay_vars) -f "$LIB/report.awk" "$DATA/sessions.tsv"
 }
-regions_stale() { # true when there is no measurement, or it is over six hours old
+regions_stale() { # true when there is no measurement, or the newest of it is over six hours old
 	[ -s "$DATA/regions.tsv" ] || return 0
-	[ $(( $(date +%s) - $(mm_num "$(head -n 1 "$DATA/regions.tsv" | cut -f11)") )) -gt 21600 ]
+	[ $(( $(date +%s) - $(mm_num "$(awk -F'\t' '$11 + 0 > m { m = $11 + 0; s = $11 } END { print s }' "$DATA/regions.tsv")") )) -gt 21600 ]
 }
 
 # ---- turn whole regions away ahead of time
@@ -1105,14 +1139,23 @@ cmd_stage() { # (nothing) = where a change stands | now = put all of it in force
 
 away_flush() { local s; for s in away awayq awayq_ports awayr awayr_ports awayp; do nft flush set inet matchwatch "$s" 2>/dev/null; done; }
 stay_ranges() { # fill, or empty, the set of whole ranges. The first run looks cities up, so it is always started in the background
-	local live n=0 f="$RUN/away.$$"
+	local n=0
 	RANGES_RUNNING=1
 	mkdir -p "$RUN"
-	# one at a time: two runs side by side would look the same cities up twice
-	if [ -f "$RUN/away.lock" ] && [ $(( $(date +%s) - $(mm_num "$(cat "$RUN/away.lock")") )) -lt 180 ]; then return 0; fi
+	# one at a time: two runs side by side would look the same cities up twice. A change that comes while one
+	# is running is not dropped (0.52.1): it leaves a note, and the one running goes round again when it is
+	# done. Without that a second change made in the last seconds of a run left the firewall on the first.
+	if [ -f "$RUN/away.lock" ] && [ $(( $(date +%s) - $(mm_num "$(cat "$RUN/away.lock")") )) -lt 180 ]; then : > "$RUN/away.again"; return 0; fi
 	date +%s > "$RUN/away.lock"
-	stay_ranges_run; n=$?
+	while :; do
+		rm -f "$RUN/away.again"
+		stay_ranges_run; n=$?
+		[ -f "$RUN/away.again" ] || break
+		date +%s > "$RUN/away.lock"
+	done
 	rm -f "$RUN/away.lock"
+	# a note left between the last look and the lock going
+	[ -f "$RUN/away.again" ] && { stay_ranges; return $?; }
 	return $n
 }
 stay_ranges_run() {

@@ -1,6 +1,11 @@
 #!/bin/sh
 for a; do h=$a; done
 case " $MW_PING_DEAD " in *" $h "*) exit 1 ;; esac
+# a host a test names answers badly the first time it is asked and properly after: with nothing at all
+# (MW_PING_MUTE), or with three replies of four and those late (MW_PING_LATE)
+first=0
+case " $MW_PING_MUTE $MW_PING_LATE " in *" $h "*) [ -e "$MW_RUN/../pinged.$h" ] || { first=1; : > "$MW_RUN/../pinged.$h"; } ;; esac
+[ "$first" = 1 ] && case " $MW_PING_MUTE " in *" $h "*) exit 1 ;; esac
 case "$h" in
  203.0.113.128) exit 1 ;;
  192.168.*) echo "64 bytes from $h: seq=0 ttl=64 time=0.11 ms"; exit 0 ;;
@@ -10,4 +15,5 @@ case "$h" in
  hon-*) exit 1 ;; *-ping.vultr.com) b=2$(( ${#h} % 9 ))0.5 ;; *) echo "64 bytes from $h: seq=0 ttl=57 time=7.$(( $$ % 9 )) ms"; exit 0 ;;
 esac
 echo "PING $h (203.0.113.101): 56 data bytes"
+[ "$first" = 1 ] && { for i in 0 1 2; do echo "64 bytes from 203.0.113.101: seq=$i ttl=57 time=$(awk -v b=$b -v i=$i 'BEGIN{printf "%.3f", b + 95 + i*0.3}') ms"; done; exit 0; }
 for i in 0 1 2 3; do echo "64 bytes from 203.0.113.101: seq=$i ttl=57 time=$(awk -v b=$b -v i=$i 'BEGIN{printf "%.3f", b + i*0.12}') ms"; done

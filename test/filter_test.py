@@ -125,6 +125,21 @@ def main():
         check("removing the filter ends the stage and empties the sets", not staging() and s.get("away") == [] and s.get("awayp") == [] and s.get("awayq") == [], s)
         check("and nothing is noted as in force", open(os.path.join(data, "stay.applied")).read() == "")
         check("the game-port ranges are emptied too", s.get("awayr") == [] and s.get("awayr_ports") == [], (s.get("awayr"), s.get("awayr_ports")))
+        # 8b. a second change that comes while the first is still being loaded (0.52.1): it used to be dropped,
+        # and the firewall stayed on the first
+        setconf(0); open(os.path.join(base, "nft.slow"), "w").write("8")
+        # the first is not waited for: the stand-in firewall takes eight seconds over its ranges, and the second comes then
+        first = subprocess.Popen(cmd0 + [root + "/files/matchwatch", "stay", "Frankfurt"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=ROOT)
+        t = time.time()
+        while not os.path.exists(os.path.join(base, "nft.loading")) and time.time() - t < 40: time.sleep(0.1)
+        began = os.path.exists(os.path.join(base, "nft.loading"))
+        mw("stay", "London"); again = os.path.exists(os.path.join(run, "away.again")) or os.path.exists(os.path.join(run, "away.lock"))
+        try: first.wait(timeout=90)
+        except subprocess.TimeoutExpired: first.kill()
+        settle(); s = sets()
+        check("a second change made while the first is loading is carried out too", began and FRA in s.get("away", []) and LON not in s.get("away", []), (began, again, s.get("away")))
+        check("and nothing is left waiting", not os.path.exists(os.path.join(run, "away.again")) and not os.path.exists(os.path.join(run, "away.lock")))
+        mw("stay", "off"); settle(); setconf(1)
         # 9. a list in Amazon's form, read into ranges with the cities of aws.list
         put("geofeeds.local", "Test Cloud|https://example.invalid/aws.json|some game|9000-9100|aws,matches\n")
         mw("ranges", "refresh"); rc = sorted(l for l in open(os.path.join(data, "ranges.cache"), encoding="utf-8").read().split("\n") if l)

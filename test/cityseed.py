@@ -21,6 +21,9 @@ UA = {"User-Agent": "matchwatch-cityseed"}
 # and the lists mean Virginia (their own region column says so). For these the answer in the named state or
 # county is taken. Found by setting every answer beside the region its list gives (2 December 2026).
 WHICH = {("US", "Ashburn"): "Virginia", ("US", "Springfield"): "Ohio", ("SE", "Spanga"): "Stockholm"}
+# A name the lookup does not have at all, placed by hand. Bangalore (the lookup knows it as Bengaluru) is
+# where files/regions.list has had Vultr's datacentre of that name.
+HAND = {("IN", "Bangalore"): (12.97, 77.59)}
 
 def get(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r: return r.read().decode("utf-8", "replace")
@@ -53,8 +56,8 @@ def main():
         print(name, len(set(c)), "cities"); want |= set(c)
     lines = []; missed = []
     for cc, city in sorted(want):
-        got = None
-        for q in (city, city.split("-")[0], city.split(" ")[0]):
+        got = HAND.get((cc, city))
+        for q in (() if got else (city, city.split("-")[0], city.split(" ")[0])):
             try: j = json.loads(get("https://geocoding-api.open-meteo.com/v1/search?name=%s&count=%d&language=en&format=json&countryCode=%s" % (urllib.parse.quote(q), 20 if (cc, city) in WHICH else 1, cc)))
             except Exception as e: print("failed:", city, cc, e); j = {}
             rs = j.get("results") or [{}]; r = rs[0]

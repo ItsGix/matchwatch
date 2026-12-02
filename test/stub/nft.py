@@ -9,12 +9,21 @@ set covers it, as with an interval set), listing the table and the forward chain
 that names @awayp is read from the file awayp.hits beside the state, so a test can say "the game has
 measured". Every call is also written to nft.log, as the old one-line stand-in did.
 """
-import ipaddress, json, os, re, sys
+import ipaddress, json, os, re, sys, time
 
 run = os.environ.get("MW_RUN", ".")
 base = os.path.join(run, "..")
 state_f = os.path.join(base, "nftstate.json")
 with open(os.path.join(base, "nft.log"), "a", encoding="utf-8", newline="\n") as lg: lg.write("NFT " + " ".join(sys.argv[1:]) + "\n")
+# A test can ask for the next load of ranges from a file to take a while (the seconds in nft.slow), to do
+# something else meanwhile; nft.loading says it has begun. Before the state is read, so that what other
+# calls change in the meantime is not written over.
+slow_f = os.path.join(base, "nft.slow")
+if sys.argv[1:2] == ["-f"] and len(sys.argv) > 2 and sys.argv[2] != "-" and os.path.exists(slow_f) and os.path.exists(sys.argv[2]) \
+        and "flush set inet matchwatch awayq" in open(sys.argv[2], encoding="utf-8").read():
+    try: sec = float(open(slow_f).read().strip() or 0); os.remove(slow_f)
+    except (OSError, ValueError): sec = 0
+    open(os.path.join(base, "nft.loading"), "w").write("1"); time.sleep(sec)
 st = {"table": None, "sets": {}}
 if os.path.exists(state_f):
     with open(state_f, encoding="utf-8") as fh: st = json.load(fh)

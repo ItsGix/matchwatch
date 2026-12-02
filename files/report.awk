@@ -294,10 +294,11 @@ END {
 			if (nreg == 0) { print "No regions measured yet. Run: matchwatch regions measure"; exit }
 			printf "%-16s %-3s %-14s %8s %8s %8s %7s %11s\n", "Region", "", "Area", "Ping ms", "Jitter", "Matches", "Rating", "Match ping"
 			for (i = 1; i <= nreg; i++) { r = ri[i]; c = RG[r, 1]
+				if (RG[r, 11] + 0 > newest + 0) newest = RG[r, 11]      # one that gave no answer keeps its earlier time
 				printf "%-16s %-3s %-14s %8s %8s %8s %7s %11s  %s\n", RG[r, 2], RG[r, 3], RG[r, 4], (RG[r, 8] == "-" ? "no reply" : RG[r, 8]), RG[r, 9], (RP_n[c] + 0), (RP_rn[c] > 0 ? int(RP_rs[c] / RP_rn[c] + 0.5) : "-"), (RP_pn[c] > 0 ? sprintf("%.1f", RP_p[c] / RP_pn[c]) : "-"), (pool_in(RG[r, 5], RG[r, 6], RG[r, 3], RG[r, 8]) == 1 ? "LET IN" : "")
 			}
 			print ""
-			print "Pings are to the host's test server in each datacentre, measured " strftime("%d %b %H:%M", RG[1, 11]) "."
+			print "Pings are to the host's test server in each datacentre, measured " strftime("%d %b %H:%M", newest) "."
 			exit
 		}
 		printf "["
