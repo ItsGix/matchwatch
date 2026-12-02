@@ -1,0 +1,87 @@
+# Where Amazon's regions are, for reading its list of address ranges (ip-ranges.json), which names a
+# region code and not a city:   code|city|country code
+#
+# The names are Amazon's own: the region descriptions in its SDK's data (botocore, endpoints.json) and the
+# local zones page of its site, both read on 2 December 2026. A range whose code is not here is left out,
+# which is how the regions for China and governments, and the zones inside mobile networks, are treated.
+
+# ---- regions Amazon names for a city
+af-south-1|Cape Town|ZA
+ap-east-1|Hong Kong|HK
+ap-east-2|Taipei|TW
+ap-northeast-1|Tokyo|JP
+ap-northeast-2|Seoul|KR
+ap-northeast-3|Osaka|JP
+ap-south-1|Mumbai|IN
+ap-south-2|Hyderabad|IN
+ap-southeast-1|Singapore|SG
+ap-southeast-2|Sydney|AU
+ap-southeast-3|Jakarta|ID
+ap-southeast-4|Melbourne|AU
+ca-west-1|Calgary|CA
+eu-central-1|Frankfurt|DE
+eu-central-2|Zurich|CH
+eu-north-1|Stockholm|SE
+eu-south-1|Milan|IT
+eu-west-2|London|GB
+eu-west-3|Paris|FR
+il-central-1|Tel Aviv|IL
+sa-east-1|Sao Paulo|BR
+
+# ---- regions Amazon names only for a state or a country (N. Virginia, Ohio, N. California, Oregon,
+# Ireland, Spain, Canada Central, UAE, Bahrain, Mexico Central, Malaysia, New Zealand, Thailand). The city
+# here is a large one in that state or country, so the country is right and the spot is approximate: a
+# circle on the map drawn tightly round another city of the same state could miss it.
+us-east-1|Ashburn|US
+us-east-2|Columbus|US
+us-west-1|San Jose|US
+us-west-2|Portland|US
+eu-west-1|Dublin|IE
+eu-south-2|Zaragoza|ES
+ca-central-1|Montreal|CA
+me-central-1|Dubai|AE
+me-south-1|Manama|BH
+mx-central-1|Queretaro|MX
+ap-southeast-5|Kuala Lumpur|MY
+ap-southeast-6|Auckland|NZ
+ap-southeast-7|Bangkok|TH
+
+# ---- local zones: servers in a city away from the region they belong to, named like us-west-2-lax-1.
+# Looked up by the three letters.
+akl|Auckland|NZ
+ath|Athens|GR
+atl|Atlanta|US
+bkk|Bangkok|TH
+bog|Bogota|CO
+bos|Boston|US
+bue|Buenos Aires|AR
+ccu|Kolkata|IN
+chi|Chicago|US
+cph|Copenhagen|DK
+del|Delhi|IN
+den|Denver|US
+dfw|Dallas|US
+ham|Hamburg|DE
+han|Hanoi|VN
+hel|Helsinki|FI
+hnl|Honolulu|US
+iah|Houston|US
+ist|Istanbul|TR
+las|Las Vegas|US
+lax|Los Angeles|US
+lim|Lima|PE
+los|Lagos|NG
+mci|Kansas City|US
+mia|Miami|US
+mnl|Manila|PH
+msp|Minneapolis|US
+nyc|New York|US
+pdx|Portland|US
+per|Perth|AU
+phl|Philadelphia|US
+phx|Phoenix|US
+qro|Queretaro|MX
+scl|Santiago|CL
+sea|Seattle|US
+tpe|Taipei|TW
+waw|Warsaw|PL

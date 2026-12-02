@@ -17,6 +17,9 @@ items = [
     (f"{CORE}/matchwatch.config", f"{LIB}/config.uci", "644"),
     (f"{CORE}/regions.list", f"{LIB}/regions.list", "644"),
     (f"{CORE}/geofeeds.list", f"{LIB}/geofeeds.list", "644"),
+    # Amazon's region codes by city, and the cities of every built-in list already placed (0.52.0)
+    (f"{CORE}/aws.list", f"{LIB}/aws.list", "644"),
+    (f"{CORE}/cities.list", f"{LIB}/cities.list", "644"),
     (f"{CORE}/countries.list", f"{LIB}/countries.list", "644"),
     (f"{CORE}/places.list", f"{LIB}/places.list", "644"),
     (f"{CORE}/games.list", f"{LIB}/games.list", "644"),

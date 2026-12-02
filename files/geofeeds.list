@@ -2,12 +2,20 @@
 # With stay mode on, MatchWatch uses these to turn away every range outside your places ahead of time,
 # for the gaming device's game traffic only.
 #
-#   name|address of the list|games it is known to host|server ports (optional)
+#   name|address of the list|games it is known to host|server ports (optional)|how (optional)
 #
-# With server ports given, a range outside your places is refused on those ports only. That is for a host
-# where a game measures its ping and plays no matches: the rest of what the host carries is left alone.
+# With server ports given, a range outside your places is refused on those ports only: single ports or
+# ranges with commas between. That is for a host that carries far more than games: the rest of what it
+# carries is left alone. With nothing more said, such a host is taken to be one where a game measures its
+# ping and plays no matches.
 #
-# The list must be plain text with lines of: range,country code,region,city,postal code
+# How is words with commas between:
+#   matches  matches are played on this host too, so it is counted among the places with game servers
+#   place    no game is known to be hosted here. Nothing of it is refused as a whole; the list is only
+#            used to say where one of its servers is, without asking a lookup service
+#   aws      the list is in Amazon's own form (ip-ranges.json), read with the cities in aws.list
+#
+# The list must otherwise be plain text with lines of: range,country code,region,city,postal code
 # Add your own in /etc/matchwatch/geofeeds.local, then run: matchwatch ranges refresh
 # Only add a company whose list you have opened and read. Do not add one from memory.
 
@@ -18,3 +26,18 @@ Vultr|https://geofeed.constant.com/?csv|Call of Duty
 # game still got an answer from the region and went on choosing it. Checked 1 December 2026: 1118 ranges.
 # No match has been seen played here, so only the game's own port range is refused.
 Google Cloud|https://www.gstatic.com/ipranges/cloud_geofeed|where Call of Duty measures its ping|30000-45000
+# Amazon's rented servers (its list's "EC2" ranges; checked 2 December 2026: 1,912 of them, in 34 regions and
+# 37 cities with a local zone). Rocket League's matches were seen here (one router, eight matches, London and
+# Frankfurt, server ports 9049 to 9102). Amazon carries a great deal that is not a game, so a range outside
+# your places is refused only on the ports Rocket League's servers use: the 7000 to 9000 router makers' and
+# esports guides give for it, and on to 9200 for what was seen. 8801 to 8810 are left out: firewall makers'
+# guides for Zoom give those for its calls, and a call must never be caught by this.
+Amazon AWS|https://ip-ranges.amazonaws.com/ip-ranges.json|Rocket League|7000-8800,8811-9200|aws,matches
+# No game is known to be hosted here, so nothing of it is refused as a whole. The list is read so that a
+# server on it can be placed without asking a lookup service. Checked 2 December 2026: 5,413 IPv4 ranges
+# in 39 cities.
+Linode|https://geoip.linode.com/|||place
+# Not here: DigitalOcean. It publishes a list too (https://www.digitalocean.com/geo/google.csv), but its
+# site lets the connection from a router's own fetch tool (uclient-fetch) time out, while curl on the same
+# router gets it at once (tried 2 December 2026). On a router with curl and no uclient-fetch it would work
+# as a line of your own:   DigitalOcean|https://www.digitalocean.com/geo/google.csv|||place

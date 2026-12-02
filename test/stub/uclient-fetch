@@ -2,6 +2,30 @@
 for a; do u=$a; done
 echo "FETCH $*" >> "$MW_RUN/../fetch.log"
 case "$u" in
+ # a list in Amazon's form, all of it invented: two servers' ranges in London (one written on a single line,
+ # as a list with no line breaks would be), one in a local zone in Los Angeles, then four that must be left
+ # out: a range that is not a rented server's, a region with no city, a zone inside a mobile network, IPv6
+ *example.invalid/aws.json*) cat <<'J'
+{
+  "syncToken": "1", "createDate": "2026-12-02-00-00-00",
+  "prefixes": [
+    {
+      "ip_prefix": "203.0.113.0/26",
+      "region": "eu-west-2",
+      "service": "EC2",
+      "network_border_group": "eu-west-2"
+    },
+    {"ip_prefix":"203.0.113.64/26","region":"eu-west-2","service":"EC2","network_border_group":"eu-west-2"},{"ip_prefix":"198.51.100.64/26","region":"us-west-2","service":"EC2","network_border_group":"us-west-2-lax-1"},
+    { "ip_prefix": "203.0.113.128/26", "region": "eu-west-2", "service": "AMAZON", "network_border_group": "eu-west-2" },
+    { "ip_prefix": "203.0.113.192/27", "region": "xx-nowhere-1", "service": "EC2", "network_border_group": "xx-nowhere-1" },
+    { "ip_prefix": "203.0.113.224/27", "region": "us-east-1", "service": "EC2", "network_border_group": "us-east-1-wl1-bos-wlz-1" }
+  ],
+  "ipv6_prefixes": [
+    { "ipv6_prefix": "2001:db8::/48", "region": "eu-west-2", "service": "EC2", "network_border_group": "eu-west-2" }
+  ]
+}
+J
+ ;;
  *ipwho.is*198.51.100.*) echo '{"success":true,"country":"Netherlands","country_code":"NL","city":"Amsterdam","latitude":52.37,"longitude":4.89,"connection":{"asn":20473,"org":"Vultr Holdings LLC","isp":"Vultr"}}' ;;
  *geocoding-api*helsinki*) echo '{"results":[{"id":658225,"name":"Helsinki","latitude":60.16952,"longitude":24.93545,"elevation":17.0,"feature_code":"PPLC","country_code":"FI","timezone":"Europe/Helsinki","country":"Finland","admin1":"Uusimaa"}],"generationtime_ms":0.5}' ;;
  *geocoding-api*) echo '{"generationtime_ms":0.3}' ;;

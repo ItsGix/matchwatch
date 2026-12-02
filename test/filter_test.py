@@ -17,6 +17,9 @@ import json, os, shutil, subprocess, sys, tempfile, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 T = "\t"
 LON, LONQ, FRA, FRAQ, PAR = "198.51.100.0/25", "198.51.100.128/25", "203.0.113.0/25", "203.0.113.128/25", "192.0.2.0/25"
+# 0.52.0: a host where matches are played beside much else (refused on its game ports only), and one no game
+# is known on (never refused: it only says where a server is)
+BIGL, BIGF, PLL, BIGP = "198.18.10.0/24", "198.18.20.0/24", "198.18.30.0/24", "7000-8800,8811-9200"
 
 def main():
     sh = shutil.which("dash") or shutil.which("busybox") or shutil.which("sh")
@@ -33,7 +36,9 @@ def main():
     put("ranges.cache", "".join(l + "\n" for l in (
         LON + T + "GB" + T + "London" + T + "Vultr" + T, LONQ + T + "GB" + T + "London" + T + "Google Cloud" + T + "30000-45000",
         FRA + T + "DE" + T + "Frankfurt" + T + "Vultr" + T, FRAQ + T + "DE" + T + "Frankfurt" + T + "Google Cloud" + T + "30000-45000",
-        PAR + T + "FR" + T + "Paris" + T + "Vultr" + T)))
+        PAR + T + "FR" + T + "Paris" + T + "Vultr" + T,
+        BIGL + T + "GB" + T + "London" + T + "Big Cloud" + T + BIGP + T + "m", BIGF + T + "DE" + T + "Frankfurt" + T + "Big Cloud" + T + BIGP + T + "m",
+        PLL + T + "GB" + T + "London" + T + "Small Cloud" + T + T + "p")))
     put("cities.cache", "London|GB\t51.5074\t-0.1278\nFrankfurt|DE\t50.1109\t8.6821\nParis|FR\t48.8566\t2.3522\n")
     put("geo.cache", "198.51.100.10\tGB\tUnited Kingdom\tLondon\t51.5074\t-0.1278\tVultr\tVultr Holdings LLC\tAS20473\n"
                      "198.18.5.10\tES\tSpain\tMadrid\t40.42\t-3.70\tVultr\tVultr Holdings LLC\tAS20473\n")
@@ -74,6 +79,13 @@ def main():
         check("Frankfurt is refused nowhere", FRA not in s.get("awayp", []) + s.get("away", []) and FRAQ not in s.get("awayq", []), s)
         check("the ping-only hosts outside are refused at once, on the game's ports", s.get("awayq") == [LONQ] and s.get("awayq_ports") == ["30000-45000"], (s.get("awayq"), s.get("awayq_ports")))
         check("the port matches are played on is known", s.get("matchports") == ["44998"], s.get("matchports"))
+        check("a host with much else on it is refused outside, on its game ports only, and at once", s.get("awayr") == [BIGL] and s.get("awayr_ports") == BIGP.split(",") and BIGL not in s.get("awayp", []) + s.get("away", []), (s.get("awayr"), s.get("awayr_ports")))
+        check("a host no game is known on is refused nowhere", not any(PLL in s.get(k, []) for k in ("away", "awayq", "awayr", "awayp")), s)
+        mw("_lobby", "198.18.10.7", "9100", "192.168.1.50", "first"); s = sets()
+        lj = open(os.path.join(run, "www", "lobby.json")).read() if os.path.exists(os.path.join(run, "www", "lobby.json")) else ""
+        check("a server in such a range on a game port: said to be turned away, and no block made", "whole range is turned away" in lj and "198.18.10.0/24" not in s.get("blocked", []), (lj[:200], s.get("blocked")))
+        cov = open(os.path.join(run, "www", "coverage.json")).read() if os.path.exists(os.path.join(run, "www", "coverage.json")) else ""
+        check("the page counts its ranges among the game servers, and not the other host's", '"known":5,' in cov, cov[:200])
         check("the block played on in London is put off, not made", "198.51.100.0/24" not in s.get("blocked", []) and "198.51.100.0/24" in s.get("awayp", []), (s.get("blocked"), s.get("awayp")))
         # 2. the game, still open, heads for London and measures Madrid
         mw("_lobby", "198.51.100.10", "44998", "192.168.1.50", "first"); s = sets()
@@ -112,6 +124,13 @@ def main():
         mw("stay", "off"); settle(); s = sets()
         check("removing the filter ends the stage and empties the sets", not staging() and s.get("away") == [] and s.get("awayp") == [] and s.get("awayq") == [], s)
         check("and nothing is noted as in force", open(os.path.join(data, "stay.applied")).read() == "")
+        check("the game-port ranges are emptied too", s.get("awayr") == [] and s.get("awayr_ports") == [], (s.get("awayr"), s.get("awayr_ports")))
+        # 9. a list in Amazon's form, read into ranges with the cities of aws.list
+        put("geofeeds.local", "Test Cloud|https://example.invalid/aws.json|some game|9000-9100|aws,matches\n")
+        mw("ranges", "refresh"); rc = sorted(l for l in open(os.path.join(data, "ranges.cache"), encoding="utf-8").read().split("\n") if l)
+        want = sorted(T.join(x) for x in (("203.0.113.0/26", "GB", "London", "Test Cloud", "9000-9100", "m"), ("203.0.113.64/26", "GB", "London", "Test Cloud", "9000-9100", "m"),
+                                          ("198.51.100.64/26", "US", "Los Angeles", "Test Cloud", "9000-9100", "m")))
+        check("Amazon's form of list: rented servers' ranges only, each in its region's or local zone's city", rc == want, rc)
     finally:
         time.sleep(0.5); shutil.rmtree(base, ignore_errors=True)
     print("%d FAILED" % len(bad) if bad else "filter: all as it should be")
