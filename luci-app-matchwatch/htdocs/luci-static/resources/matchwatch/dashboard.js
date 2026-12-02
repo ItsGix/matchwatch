@@ -28,7 +28,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.49.0", reloading = false;
+var BUILT = "0.50.0", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -913,7 +913,7 @@ function gradeBox(g, text) { return h("div", { cls: "grade " + gradeCls(g) }, h(
 // ---------- one match in full
 function chain(m) {
 	var why = m.why || {}, whys = [why.pc, why.line, why.route, why.server];
-	var parts = [["Your PC", m.s_pc, m.pc_counted === 0 ? "Shown, not counted" : null], ["Your line", m.s_line, m.line_ign ? "Shown, not counted" : null], ["Route", m.s_route, m.route_ign ? "Shown, not counted" : null], ["Server", m.s_server, null]];
+	var parts = [["Your PC", m.s_pc, m.pc_counted === 0 ? "Shown, not counted" : null], ["Your line", m.s_line, m.line_ign === 2 ? "Not counted: its pings were no worse when the game stalled" : m.line_ign ? "Shown, not counted" : null], ["Route", m.s_route, m.route_ign === 2 ? "Not counted: its pings were no worse when the game stalled" : m.route_ign ? "Shown, not counted" : null], ["Server", m.s_server, null]];
 	var min = null; parts.forEach(function (p) { if (p[1] != null && !p[2] && (min == null || p[1] < min)) min = p[1]; });
 	var c = h("div", { cls: "chain" });
 	parts.forEach(function (p, i) {
@@ -1252,9 +1252,9 @@ function pageMatch(id) {
 
 		var cols = h("div", { cls: "cols" }), b;
 		b = h("div", null, h("h2", "Server rhythm"));
-		b.appendChild(kv([["Update rate", fmt(m.tick, 1) + " per second"], ["Timing jitter", fmt(m.jit, 2) + " ms", full ? fmt(m.jitpct, 1) + "% of one update" : null], ["Late updates", fmt(m.late, 2) + "%"],
-			["Arrived in clumps", fmt(m.clump, 2) + "%", "Held up on the way, then delivered together"], ["Missing updates", fmt(m.lost, 2) + "%", "Estimated from gaps in the stream: lost on the way or never sent. The router cannot see what the server sent"],
-			full ? ["Stutters over 50 ms", String(m.stut), m.worst ? "Worst gap " + m.worst + " ms" : null] : null, ["Freezes over 100 ms", String(m.freeze)], ["Rough stretches", fmt(m.rough, 0) + "% of the match"]]));
+		b.appendChild(kv([["Update rate", fmt(m.tick, 1) + " per second"], ["Timing jitter", m.jit == null ? "n/a" : fmt(m.jit, 2) + " ms", m.jit == null ? "It keeps no steady beat to be uneven against" : full ? fmt(m.jitpct, 1) + "% of one update" : null], ["Late updates", fmt(m.late, 2) + "%", full ? "Later than a game can hide: by half an update, or 15 ms, and more" : null],
+			["Arrived in clumps", fmt(m.clump, 2) + "%", "Held up on the way, then delivered together"], ["Missing updates", m.lost == null ? "n/a" : fmt(m.lost, 2) + "%", m.lost == null ? "It keeps no steady beat to count them against" : "Estimated from gaps in the stream: lost on the way or never sent. The router cannot see what the server sent"],
+			full ? ["Stutters over 50 ms", String(m.stut), "Waits that much longer than this server's usual" + (m.worst ? "; worst gap " + m.worst + " ms" : "")] : null, ["Freezes over 100 ms", String(m.freeze)], ["Rough stretches", fmt(m.rough, 0) + "% of the match"]]));
 		cols.appendChild(b);
 		b = h("div", null, h("h2", "Route"));
 		if (m.ping == null) b.appendChild(h("p", { cls: "note", text: "Neither the server nor the hops before it answered probes, so the route could not be measured separately." }));
@@ -1292,7 +1292,9 @@ function pageMatch(id) {
 		var nb = full ? netBlock(m) : null; if (nb) view.appendChild(nb);
 		var qb = full ? qmBlock(m) : null; if (qb) view.appendChild(qb);
 		var pbb = full ? (pbufBlock(m) || pbBlock(m)) : null; if (pbb) view.appendChild(pbb);
-		if (m.cadence) view.appendChild(h("p", { cls: "note", text: "This server leaves about " + Math.round(m.cadence) + "% of its send slots empty as a habit, never two in a row. That is its own rhythm, the same for everyone on it, and is not counted as updates going missing." }));
+		if (m.cadence) view.appendChild(h("p", { cls: "note", text: "This server leaves about " + Math.round(m.cadence) + "% of its send slots empty as a habit, never two together. That is its own rhythm, the same for everyone on it, and is not counted as updates going missing." }));
+		// a stream with no beat (0.50.0): nothing is claimed about missing updates, and the report says why
+		if (m.grid === 0) view.appendChild(h("p", { cls: "note", text: "This server keeps no steady beat: it sends when it has something to say, or it is another player's machine sending as its frame rate allows. Missing updates cannot be counted on such a stream, so this match was judged on its waits alone: updates that came later than usual, stutters and freezes." }));
 		if (m.tailcut) view.appendChild(h("p", { cls: "note", text: "The last " + m.tailcut + " seconds are not scored: that is the match ending" + (m.moved ? ", and the game going on to its next server on the same port" : "") + ". The chart still shows them." }));
 		else if (m.moved) view.appendChild(h("p", { cls: "note", text: "During this match the game moved to another address on the same port " + m.moved + " time" + (m.moved === 1 ? "" : "s") + " and carried on: a second route to the same match. MatchWatch kept it as one match; the server named above is the one it began on." }));
 		view.appendChild(h("p", { cls: "note", text: (m.counted ? "This match counts towards the server's rating (" + m.rating + "/100 for this match)." : "This match does not count towards the server's rating: it was too short, or your own line was unstable.") }));

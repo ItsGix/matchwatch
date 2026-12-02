@@ -1,6 +1,6 @@
 # MatchWatch
 
-**Tells you why a match felt bad, from your OpenWrt router. v0.49.0 (pre-release)**
+**Tells you why a match felt bad, from your OpenWrt router. v0.50.0 (pre-release)**
 
 ![A match report: the verdict, four scores and the whole match on one chart](docs/match-report.png)
 
@@ -165,7 +165,7 @@ MatchWatch times the game's own packets, adds a few pings of its own, and scores
 
 ### What it measures
 
-- **Server.** A server sends updates on a fixed beat. MatchWatch measures how evenly they arrive: the update rate, timing jitter, late updates, updates that arrived in clumps (held up on the way), missing updates, and stutters and freezes (gaps over 50 and 100 ms).
+- **Server.** Each server is read against its own normal: its usual interval between updates and its usual longest one. MatchWatch measures the update rate, jitter, updates that came late or in clumps (held up on the way), updates that seem to be missing, and stutters and freezes (waits 50 and 100 ms longer than usual). Lateness is judged against what a game can hide: one update, or 30 ms. A server that leaves a slot empty by habit, or sends extra packets between updates, is not marked down for it. One that keeps no beat at all is judged on its waits alone, and the report says so.
 - **Route.** One ping a second to the server. If it ignores ping, it is probed the way traceroute does every two seconds; servers ration those replies, so unanswered ones are not loss. Failing that, the last hop that answers is used and judged more leniently.
 - **Your line.** One ping a second to the first hop inside your ISP.
 - **Your PC.** Whether it keeps sending without pauses, measured as its packets reach the router. Only pauses over 100 ms are scored, because games tie their send rate to frame rate. "Count your PC towards scores" in Settings leaves it out of the overall score.
@@ -176,17 +176,17 @@ Through every match MatchWatch pings each stop on the route that answers, every 
 
 ### The four scores, and why
 
-Under each score the report prints one line saying what cost the most points, or "Nothing to fault": for example "2.40% of updates seem to be missing; 3 freezes over 100 ms". Missing updates are an estimate: the router sees gaps in the stream, not what the server sent. The report also says how far to trust itself (confidence high, medium or low), which drops for a short match, a server with habits of its own, or a port nobody has named.
+Under each score the report prints one line saying what cost the most points, or "Nothing to fault": for example "2.40% of updates seem to be missing; 3 freezes over 100 ms". Missing updates are an estimate: the router sees gaps in the stream, not what the server sent. The report also says how far to trust itself (confidence high, medium or low), which drops for a short match, a server with habits of its own or no steady beat, a game's first three matches, or a port nobody has named.
 
 ### What takes points off
 
 | Score | Starts at 100 and loses points for | Most it can lose |
 |---|---|---|
-| Server | Timing jitter above 5% of one update | 30 |
+| Server | Timing jitter above 10% of what a game can hide (one update, or 30 ms) | 30 |
 | | Updates late or in clumps (4 points per 1%) | 25 |
-| | Missing updates (12 points per 1%) | 35 |
-| | Stutters over 50 ms, counted per ten minutes | 30 |
-| | Freezes over 100 ms, counted per ten minutes | 20 |
+| | Missing updates (12 points per 1% past the first 0.1%, 3 more per 1% past 3%) | 50 |
+| | Stutters, 50 ms over the usual wait, counted per ten minutes | 30 |
+| | Freezes, 100 ms over, counted per ten minutes | 20 |
 | | Rough stretches beyond 5% of the match | 20 |
 | Route | Ping jitter above 1 ms (6 points per ms) | 35 |
 | | Lost pings (12 points per 1%; not counted for the traceroute-style probe) | 45 |
@@ -201,7 +201,8 @@ Distance costs nothing: a steady route to a server far away scores as a steady r
 ### The overall score and the verdict
 
 - The overall score is 60% the weakest counted part and 40% a weighted average (server 45%, route 25%, line 15%, PC 15%). Grades: 85 and over Excellent, 70 Good, 50 Fair, below that Poor.
-- **The game's own traffic is the ground truth.** When its packets arrived cleanly (server 80 or more), a lower route score is shown but not counted.
+- **The game's own traffic is the ground truth.** When its packets arrived cleanly (server 80 or more), a lower route or line score is shown but not counted.
+- **Blame goes by when.** In the seconds the game's updates stalled, were the pings slow or lost too, more than in the rest of the match? If so, that part of the path is named, however good its sums look. If its pings were no worse then, it is a hop that answers lazily and is not counted, however bad they look.
 - Scoring starts when steady game traffic begins, so the wait before a match is not counted.
 - A match counts towards a server's rating only when it lasted at least a minute and your own line was stable.
 

@@ -1,0 +1,8 @@
+BLAME far -1 0/11 against 0/211, near 0 0/11 against 45/211
+END 1794320008 203.0.113.128 overall=66 rating=62 code=server
+ROUTE           100/100  Excellent
+SERVER RHYTHM   58/100  Fair
+START 1794320008 192.168.1.50 -> 203.0.113.128:30120
+Verdict  The server itself sent updates unevenly while the route to it was clean.
+YOUR LINE       55/100  Fair  (not counted: its pings were no worse when the game's updates stalled)
+YOUR PC         100/100  Excellent

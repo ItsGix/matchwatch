@@ -1,11 +1,13 @@
-END 1794320008 162.159.130.234 overall=93 rating=92 code=clean
+END 1794320008 162.159.130.234 overall=100 rating=100 code=clean
 END 1794320008 203.0.113.128 overall=100 rating=100 code=clean
 ROUTE           n/a  (neither the server nor the hops before it answer probes)
 ROUTE           n/a  (neither the server nor the hops before it answer probes)
 SERVER RHYTHM   100/100  Excellent
-SERVER RHYTHM   92/100  Excellent
+SERVER RHYTHM   100/100  Excellent
 START 1794320008 192.168.1.50 -> 162.159.130.234:50004
 START 1794320008 192.168.1.50 -> 203.0.113.128:30120
+Verdict  Clean match. Nothing on your side, the route or the server stood out.
+Verdict  Clean match. Nothing on your side, the route or the server stood out.
 YOUR LINE       n/a  (first ISP hop does not answer ping)
 YOUR LINE       n/a  (first ISP hop does not answer ping)
 YOUR PC         100/100  Excellent

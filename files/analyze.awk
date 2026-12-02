@@ -58,7 +58,7 @@ BEGIN {
 	if (PCSCORE == "") PCSCORE = 1
 	PCSCORE += 0
 	WIN += 0; MINDN += 0; MINUP += 0; AUTOBLOCK += 0; REPLAY += 0
-	QUALIFY = 8; ENDIDLE = 10; DROPIDLE = 30; TL = 120; MAXFLOWS = 200
+	QUALIFY = 8; ENDIDLE = 10; DROPIDLE = 30; TL = 120; MAXFLOWS = 200; RW = 7; SNV = 28
 	HIST = DATA "/sessions.tsv"
 	if (GEOF == "") GEOF = DATA "/geo.cache"
 	STAYF = DATA "/stay"; PINGF = DATA "/pingrange"; EARLYS = 30; LHOLD = 3; SWEEPN = 4; LQ_n = 0; SW_t = 0; NKN = 0
@@ -70,6 +70,9 @@ BEGIN {
 	close(HIST)
 	cursec = 0; NFLOW = 0; SIDN = 0; FTMAX = 5400
 	reload_games()
+	# how many counted matches of each game are on file, by the label the history gives it (no lookups here)
+	while ((getline line < HIST) > 0) { n = split(line, c, "\t"); if (n >= 37 && c[37] == 1) GN[histname(c[6], tolower(c[9] " " c[10]))]++ }
+	close(HIST)
 	DD = (DETAILDIR != "") ? DETAILDIR : DATA "/matches"
 }
 
@@ -93,6 +96,9 @@ $1 == "TICK" {
 }
 
 $1 == "MARK" { PEND[++PENDN] = $2 + 0; next }
+
+# a ping result, for replays: PING far|near|lan <second> <ms, or x for no answer>
+$1 == "PING" { for (f in F_seen) if (F_active[f]) ping_in(f, $2, $3 + 0, $4); next }
 
 $2 == "IP" && $4 == ">" {
 	if (index($0, "UDP, length") == 0) next
@@ -287,6 +293,14 @@ function gamename(port, ip,    i) {
 	}
 	return ""
 }
+function histname(port, info,    i) {
+	for (i = 1; i <= NGP; i++) {
+		if (port + 0 < GP_lo[i] || port + 0 > GP_hi[i]) continue
+		if (GP_host[i] != "" && !hostmatch(GP_host[i], info)) continue
+		return GP_name[i]
+	}
+	return "port " (port + 0)
+}
 # is this server a game by port AND host? That is as sure as MatchWatch gets without a match having been played there
 function hostgame(port, ip,    i) {
 	for (i = 1; i <= NGP; i++) {
@@ -460,9 +474,10 @@ function advance(sec,    guard) {
 # lobby or the warm-up, and speaks only when the server is already clearly rough, so there is time to back
 # out. The lines are first guesses and deliberately high: a false alarm costs a good match.
 function rough_early(f, kd,    all, lost, late, frz, bad, why) {
-	all = S_ticks[kd] + S_lost[kd]
-	lost = 100 * S_lost[kd] / all; late = 100 * S_late[kd] / all
-	frz = S_frz[kd] + 0; bad = (S_win[kd] > 0) ? 100 * S_bad[kd] / S_win[kd] : 0
+	lost = isgrid(kd) ? missing(kd) : 0
+	all = S_ticks[kd] + lost
+	lost = 100 * lost / all; late = 100 * S_late[kd] / all
+	frz = S_frz[kd] + 0; bad = (S_win[kd] > 0) ? 100 * roughwin(kd) / S_win[kd] : 0
 	why = ""
 	if (lost >= 3) why = sprintf("about %.0f%% of updates seem to be missing", lost)
 	if (late >= 8) why = why (why == "" ? "" : ", ") sprintf("%.0f%% of updates late", late)
@@ -497,7 +512,7 @@ function wan_sample(    rx, tx) {
 	}
 }
 
-function second_end(sec,    f, kd, ku, dn, up, i, nd, ne, v) {
+function second_end(sec,    f, kd, ku, dn, up, i, nd, ne, v, ne2) {
 	nd = 0; ne = 0
 	for (f in F_seen) {
 		kd = f SUBSEP "D"; ku = f SUBSEP "U"
@@ -511,6 +526,14 @@ function second_end(sec,    f, kd, ku, dn, up, i, nd, ne, v) {
 		if (up == 0 && (ku in P_last)) v = (sec - P_last[ku]) * 1000
 		TL_u[f, i] = (v > 0) ? int(v * 10) / 10 : 0
 		if (F_active[f] && FT_n[f] < FTMAX) { v = ++FT_n[f]; FT_d[f, v] = TL_d[f, i]; FT_u[f, v] = TL_u[f, i] }
+		if (F_active[f] && B_slot[kd] > 0 && S_win[kd] >= 2) {
+			v = B_slot[kd]; ne2 = (B_long[kd] >= 1.3 * v) ? B_long[kd] : v
+			IMT[f, sec % 8] = sec; IM[f, sec % 8] = (up > 0 && TL_d[f, i] - ne2 >= ((v > 30) ? v : 30)) ? ((TL_d[f, i] >= 1000) ? 1 : TL_d[f, i] / 1000) : 0
+		}
+		# The pings that belong to a second have not all been read when it closes: a live match's own packets
+		# close it at once, and a ping's answer (or the second of waiting that says there was none) is read up
+		# to two ticks later. So each second is set beside its pings two seconds on.
+		if (F_active[f] && IMT[f, (sec - 2) % 8] == sec - 2) ping_tally(f, sec - 2, IM[f, (sec - 2) % 8])
 		Q_cnt[kd] = 0; Q_cnt[ku] = 0; Q_max[kd] = 0; Q_max[ku] = 0
 
 		if (dn >= MINDN && up >= MINUP) { if (F_good[f] < 30) F_good[f]++ }
@@ -521,10 +544,10 @@ function second_end(sec,    f, kd, ku, dn, up, i, nd, ne, v) {
 		# match mode waits for a stream on an unnamed port to pass the same test that gets it recorded
 		if (F_unn[f] == 1 && F_active[f] && S_win[kd] * WIN >= 120) {
 			F_unn[f] = 2
-			if (S_lost[kd] * 100 < 15 * (S_ticks[kd] + S_lost[kd])) { if (!REPLAY) system(SELF " _mmtight >/dev/null 2>&1 &"); else print "MMTIGHT " F_sid[f] }
+			if (isgrid(kd) ? (missing(kd) * 100 < 15 * (S_ticks[kd] + missing(kd))) : (roughwin(kd) * 100 < 30 * S_win[kd])) { if (!REPLAY) system(SELF " _mmtight >/dev/null 2>&1 &"); else print "MMTIGHT " F_sid[f] }
 		}
 		# early warning: half a minute into a game's stream, say so if it is already clearly rough
-		if (F_active[f] && !F_early[f] && S_win[kd] * WIN >= EARLYS && S_ticks[kd] + S_lost[kd] > 0) {
+		if (F_active[f] && !F_early[f] && S_win[kd] * WIN >= EARLYS && S_ticks[kd] > 0) {
 			F_early[f] = 1
 			if (kindof(F_rport[f], F_rip[f]) == "game") rough_early(f, kd)
 		}
@@ -555,12 +578,18 @@ function drop_flow(f,    d, k, i, di, stk) {
 	for (di = 1; di <= 2; di++) {
 		d = (di == 1) ? "D" : "U"; k = f SUBSEP d
 		for (i = 0; i <= W_n[k] + 0; i++) { delete W_iv[k, i]; delete W_tg[k, i] }
-		for (i = 1; i <= S_rn[k] + 0; i++) delete S_rate[k, i]
+		for (i = 1; i <= S_rmax[k] + 0; i++) { delete S_rate[k, i]; delete S_slot[k, i] }
+		S_rmax[k] = 0
 		delete W_n[k]; delete W_tight[k]; delete P_last[k]; delete P_tick[k]; delete P_nom[k]; delete B_ref[k]; delete S_extra[k]
 		delete B_tg[k]; delete B_age[k]; for (i = 0; i <= 40; i++) delete S_pb[k, i]
-		delete C_1[k]; delete C_2[k]; delete C_3[k]; delete S_cad[k]; delete S_c2l[k]; delete S_c2g[k]; delete S_c2b[k]
+		delete C_n[k]; delete C_2[k]; delete C_d[k]; delete C_e[k]; delete S_c2b[k]; delete S_naive[k]; delete S_two[k]; delete S_grid[k]; delete S_cnt[k]; delete S_span[k]
+		delete W_px[k]; delete U_run[k]; delete U_pg[k]; delete U_pf[k]; delete B_slot[k]; delete B_long[k]; delete S_hab[k]; delete O_ticks[k]; delete O_naive[k]; delete O_two[k]; delete S_crowd[k]
+		delete PW_on[k]; delete PW_lost[k]; delete PW_two[k]; delete PW_late[k]; delete PW_dly[k]; delete PW_bad[k]; delete PW_c2b[k]; delete PW_stut[k]; delete PW_frz[k]; delete PW_n[k]; delete PW_dbl[k]; delete PW_ev[k]
+		for (i = 0; i < RW; i++) { delete R_a[k, i]; delete R_g[k, i]; delete R_t[k, i] }
+		delete B_tgm[k]
+		delete R_n[k]
 		delete Q_cnt[k]; delete Q_max[k]; delete S_bytes[k]; delete S_pk[k]
-		delete S_ticks[k]; delete S_late[k]; delete S_lost[k]; delete S_dly[k]; delete S_gaps[k]
+		delete S_ticks[k]; delete S_late[k]; delete S_dly[k]; delete S_gaps[k]
 		delete S_frz[k]; delete S_stut[k]; delete S_dev[k]; delete S_devn[k]; delete S_win[k]; delete S_bad[k]
 		delete S_worst[k]; delete S_rn[k]
 		delete L_rate[k]; delete L_jit[k]; delete L_late[k]; delete L_lost[k]
@@ -576,7 +605,7 @@ function drop_flow(f,    d, k, i, di, stk) {
 	for (i = 0; i < TL; i++) delete TN[f, i]
 	stk = F_lip[f] ":" F_lport[f] ">" F_rport[f]
 	if ((stk in ST_f) && ST_f[stk] == f) { delete ST_f[stk]; delete ST_cur[stk]; delete ST_n[stk]; delete ST_c[stk]; delete ST_t[stk] }
-	delete F_moved[f]; delete F_pbn[f]; delete F_pbv[f]; delete F_pbc[f]; snap_wipe(f)
+	delete F_moved[f]; delete F_pbn[f]; delete F_pbv[f]; delete F_pbc[f]; snap_wipe(f); blame_wipe(f); delete F_lanp[f]; delete W_dn[f]
 	delete F_seen[f]; delete F_lip[f]; delete F_lport[f]; delete F_rip[f]; delete F_rport[f]
 	delete F_first[f]; delete F_last[f]; delete F_pk[f]; delete F_good[f]; delete F_idle[f]
 	delete F_active[f]; delete F_wsec[f]; delete F_tln[f]; delete F_sid[f]; delete F_warned[f]
@@ -641,6 +670,58 @@ function judge_mark(f, tm, sec,    kd, ku, dn, s, off, idx, dv, uv, pv, late, ml
 	print "MARK " F_rip[f] " " kind
 }
 
+# Whose fault, by when (0.50.0). The pings that run beside a match (to the server, to the provider's first
+# hop, to the PC) were only ever summed up at the end: so much jitter, so much loss. A hop that answers
+# pings lazily, or a firewall that rations them, then looked like a bad line whenever the server was bad,
+# and a line with short spikes looked fine. What tells them apart is when: in the seconds the game's own
+# updates stalled, were the pings slow or lost too, more than in the seconds they did not? Each second of a
+# match is one or the other (a wait a game cannot hide, with the PC still sending, so not the game pausing),
+# and each ping is good or bad (lost, or half as slow again as its own running average and at least 10 ms
+# over; 15 for a router hop, 5 for the PC). At the end, blame() answers for one target: 1 its pings went
+# wrong with the stream, 0 they did not, -1 too little to say.
+function ping_in(f, kind, tick, val,    v, a, t, bad) {
+	if (val == "") return
+	v = (val == "x") ? -1 : val + 0
+	a = PA[f, kind] + 0
+	t = (kind == "lan") ? 5 : ((kind == "near") ? 15 : 10)
+	bad = (v < 0 || (a > 0 && v > a + ((0.5 * a > t) ? 0.5 * a : t)))
+	if (v >= 0) PA[f, kind] = (a > 0) ? a * 0.97 + v * 0.03 : v
+	PRT[f, kind, tick % 8] = tick; PRB[f, kind, tick % 8] = bad
+}
+# (imp: 0 for a second with no stall, else how much of the second the stall took, which is how likely one
+# ping a second was to meet it. The ticks either side are looked at too: an answer is read on the tick after
+# it came, and a ping that got none is known a second later still.)
+function ping_tally(f, sec, imp,    ki, kind, j, t, have, bad) {
+	for (ki = 1; ki <= 3; ki++) {
+		kind = (ki == 1) ? "far" : ((ki == 2) ? "near" : "lan")
+		have = 0; bad = 0
+		for (j = -1; j <= 1; j++) { t = sec + j; if (PRT[f, kind, t % 8] == t) { have = 1; if (PRB[f, kind, t % 8]) bad = 1 } }
+		if (!have) continue
+		if (imp > 0) { BI[f, kind]++; BIB[f, kind] += bad; BW[f, kind] += imp } else { BO[f, kind]++; BOB[f, kind] += bad }
+	}
+}
+function blame(f, kind,    ni, nb, no, ob, pi, po) {
+	ni = BI[f, kind] + 0; nb = BIB[f, kind] + 0; no = BO[f, kind] + 0; ob = BOB[f, kind] + 0
+	if (ni < 5 || no < 20) return -1
+	pi = nb / ni; po = ob / no
+	if (nb >= 3 && pi >= 0.2 && pi >= 3 * po) return 1
+	# Cleared only where the pings could have shown it: had this stretch of the path been at fault, the bad
+	# pings in the stalled seconds would have been its usual share plus one for each stall a ping could meet
+	# (BW). Four expected and under a third of them seen clears it. A stall of 150 ms meets one ping a second
+	# about one time in six, so a handful of short stalls with clean pings clears nothing.
+	pi = ni * po + BW[f, kind]
+	if (pi >= 4 && nb <= 0.35 * pi) return 0
+	return -1
+}
+function blame_wipe(f,    ki, kind, j) {
+	for (ki = 1; ki <= 3; ki++) {
+		kind = (ki == 1) ? "far" : ((ki == 2) ? "near" : "lan")
+		delete BI[f, kind]; delete BIB[f, kind]; delete BO[f, kind]; delete BOB[f, kind]; delete BW[f, kind]; delete PA[f, kind]
+		for (j = 0; j < 8; j++) { delete PRT[f, kind, j]; delete PRB[f, kind, j] }
+	}
+	for (j = 0; j < 8; j++) { delete IMT[f, j]; delete IM[f, j] }
+}
+
 # ---------------------------------------------------------------- windows
 
 # The ping buffer rehearsal (0.41.0). A buffer on the router would hold every update back by a fixed time so
@@ -669,13 +750,80 @@ function pb_ask(f, nom) {
 }
 function pb_add(k, l,    b) { if (l < 0) l = 0; b = int(l / 5); if (b > 40) b = 40; S_pb[k, b]++ }
 
-function median_iv(k, n,    i, b, c, half) {
-	split("", H)
-	for (i = 1; i <= n; i++) { b = int(W_iv[k, i] * 10); if (b > 3000) b = 3000; H[b]++ }
-	half = n / 2; c = 0
-	for (b = 0; b <= 3000; b++) if (b in H) { c += H[b]; if (c >= half) return (b + 0.5) / 10 }
-	return 0
+# A square root without the maths library (some BusyBox builds have none).
+function sqr(x,    r, i) { if (x <= 0) return 0; r = (x > 1) ? x : 1; for (i = 0; i < 40; i++) r = (r + x / r) / 2; return r }
+# This window's intervals as a histogram (0.1 ms steps, the last at 300 ms), and a point on it.
+function win_hist(k, n,    i, b) { split("", H); for (i = 1; i <= n; i++) { b = int(W_iv[k, i] * 10); if (b > 3000) b = 3000; H[b]++ } }
+function win_q(n, q,    b, c, need) { need = n * q; c = 0; for (b = 0; b <= 3000; b++) if (b in H) { c += H[b]; if (c >= need) return (b + 0.5) / 10 } return 0 }
+# The last few steady windows' typical interval and ordinary long interval; a stream is read against the
+# middle of them, so one bad window cannot move what "normal" means.
+function ring_put(k, a, g, t,    i) { i = R_n[k] % RW; R_a[k, i] = a; R_g[k, i] = g; R_t[k, i] = t; R_n[k]++ }
+function ring_med(k, w,    n, i, j, v, A) {
+	n = (R_n[k] < RW) ? R_n[k] : RW
+	for (i = 1; i <= n; i++) A[i] = (w == 1) ? R_a[k, i - 1] : ((w == 2) ? R_g[k, i - 1] : R_t[k, i - 1])
+	for (i = 2; i <= n; i++) { v = A[i]; for (j = i - 1; j >= 1 && A[j] > v; j--) A[j + 1] = A[j]; A[j + 1] = v }
+	return A[int((n + 1) / 2)]
 }
+
+# A server's own empty slots, told from loss (0.50.0, replacing the rule of 0.48.4 that was all or nothing).
+# Some servers leave a slot empty as a habit: the Rocket League servers seen send 59 updates a second on a
+# clock of 65, so one slot in eleven is empty, at no fixed interval. What marks habit from loss is that the
+# server never leaves two empty side by side: of 417 such gaps in one capture one was a double, where loss
+# at that rate would make forty. Loss falls where it likes. So, per slot: with E the share of slots that
+# are empty, part habit (h, never beside another) and part loss (p, anywhere), and D the share that begin
+# two empty slots side by side, E = h + p and D = p (2h + p), which gives
+#     h = sqrt(E^2 - D).
+# All loss, and the doubles are as many as chance makes: h is 0. All habit, and there are none: h is E. A
+# mix reads as a mix, where the old rule called everything loss the moment real loss appeared on such a
+# server (3% lost read as 12.7%). Unless the doubles are plainly too few for chance, D is padded by twice
+# its own uncertainty: with too little to go by, everything counts as loss, as before. Only side by side is counted, because that is
+# all a habit can be relied on to avoid: a server may well skip, send once and skip again.
+function habit(k,    n, e, v, dp) {        # the share of slots this server leaves empty by habit
+	n = C_n[k] + C_e[k]
+	if (C_n[k] + 0 < 50 || C_2[k] + 0 == 0) return 0
+	e = C_e[k] / n
+	# the padding is all there when the doubles could be chance's, gone when they are plainly too few (under
+	# half of what chance would make; under a quarter where chance would make few), in proportion between
+	dp = C_d[k] + 2 * sqr(C_d[k]) + 2
+	v = e * e * n                          # what chance would make
+	v = (dp / v - ((v >= 30) ? 0.5 : 0.25)) / 0.25
+	dp = C_d[k] + clamp(v, 0, 1) * (dp - C_d[k])
+	v = e * e - dp / n
+	if (v <= 0) return 0
+	v = sqr(v)
+	return (v > e) ? e : v
+}
+function habitual(k) { return (C_e[k] > 0 && habit(k) * (C_n[k] + C_e[k]) >= 0.5 * C_e[k]) }
+# The habit is judged over one stretch at one rate (O_ marks where the stretch began). When the rate changes
+# the count starts again, and what was habit in the stretch that ended is settled (S_hab): a server that
+# skipped slots through a lobby and none after it has not lost the lobby's.
+function habit_now(k,    hh, t) {
+	hh = habit(k) * ((S_ticks[k] - O_ticks[k]) + (S_naive[k] - O_naive[k]))
+	t = S_two[k] - O_two[k]
+	if (hh > t) hh = t
+	return (hh > 0) ? hh : 0
+}
+function epoch_bank(k) {
+	S_hab[k] += habit_now(k)
+	if (habitual(k)) { S_bad[k] -= S_c2b[k]; if (S_bad[k] < 0) S_bad[k] = 0 }
+	S_c2b[k] = 0
+	O_ticks[k] = S_ticks[k]; O_naive[k] = S_naive[k]; O_two[k] = S_two[k]
+	C_n[k] = 0; C_2[k] = 0; C_d[k] = 0; C_e[k] = 0
+}
+function missing(k,    hh) {                # empty slots that were not the server's habit
+	hh = S_hab[k] + habit_now(k)
+	return (S_naive[k] > hh) ? S_naive[k] - hh : 0
+}
+# Does this stream keep a beat at all? Missing updates can only be counted against one. A server that sends
+# when it has something to say, or another player's machine sending as its frame rate allows, has gaps of
+# any length, and counting the long ones as updates gone missing is what scored such streams 25 and 53 out
+# of 100 with nothing wrong. Such a stream is judged on its waits alone. A beat shows in one of two ways:
+# the intervals are even, or (on a rough line, where they are not) each interval's error is made good by
+# the next, because a packet that arrives late on a clock leaves less time before the one after it. Where
+# nothing keeps time, one interval says nothing about the next.
+# (And a stream crowded with extra packets for half the match or more has too little left to count by.)
+function isgrid(k) { return (S_win[k] >= 3) ? (S_grid[k] >= 0.4 * S_win[k] && S_crowd[k] < 0.5 * S_win[k]) : 1 }
+function roughwin(k,    b) { b = S_bad[k] - (habitual(k) ? S_c2b[k] : 0); return (b > 0) ? b : 0 }
 
 # Extra packets between a server's updates (0.47.2). A Call of Duty server in the United States sent, for
 # ten or twenty seconds at a time, single small packets at any point of its 48 ms beat on top of the updates
@@ -720,104 +868,277 @@ function extras_out(k, n, ref,    i, j, acc, a2, best, bacc, m, ok, tsum, all) {
 	return m
 }
 
-function window_end(f, d,    k, n, n0, i, x, nom, base, late, lost, dly, gaps, frz, dev, devn, miss, rec, minr, rate, trans, wworst, stut, pj, reg, span, cad, c2w) {
+# The window's own slot is the mean of its ordinary intervals, not the commonest one: a line that passes
+# packets on in ticks of its own (some wireless and satellite links do) turns a steady 60 a second into
+# intervals of 10 and 20 ms, whose commonest is 20 and whose mean is the server's 16.7.
+function win_slot(k, n, p50,    i, a, c) {
+	a = 0; c = 0
+	for (i = 1; i <= n; i++) if (W_iv[k, i] < 1.45 * p50) { a += W_iv[k, i]; c++ }
+	return (c >= 0.5 * n) ? a / c : p50
+}
+
+# One window of one direction (0.50.0: rewritten). What changed, and why, in one place.
+#
+# A stream is read against its own normal, not against an ideal. The slot (b: the mean of a window's
+# ordinary intervals) and the ordinary long interval (G: 95 in 100 are no longer) are the middle values of
+# the last few windows, so a burst of loss, a pause or a spell of extra packets cannot redefine "normal",
+# and a server whose normal is uneven (two interval lengths, a slot left empty now and then, a line that
+# passes packets on in ticks of its own) is not marked down for it. A wait is how far an interval ran past G.
+#
+# What a game can hide is one update, or 30 ms, whichever is more (F). An update is late from half of that;
+# stutters, freezes and jitter are judged in ms against it, where they used to be shares of the server's
+# interval: the same line read 100 on a server sending 20 a second and 80 on one sending 128.
+#
+# A long interval followed by short ones is updates that came late, not updates gone missing: what is
+# missing is the slots the stretch spans less the updates that arrived in it. And however the intervals
+# fall, a window cannot be missing more updates than its length at its own slot has room for: extra packets
+# between updates, which once read as a quarter of the updates gone missing, add arrivals and so can only
+# lower that count.
+#
+# A change of rate is the slot and the long interval both moving the same way. That window is not scored
+# (a wait that stands alone in it still is). When the server slowed, what the window before counted as
+# missing, late or stuttering in a row is taken back: the change may have begun there.
+#
+# Whether a window is scored goes by the stream's rate, not by how much of it arrived: an outage used to
+# take its own window under the line and so go uncounted. (A thin window counts only while the other side
+# was still going: otherwise the stream has stopped, or the game has paused.)
+function window_end(f, d,    k, n, n0, i, j, x, y, a, b, G, Gs, F, LT, lt, tol, thr, p50, p95, aw, own, span, late, lost, dly, gaps, frz, dev, devn, miss, rec, minr, live, trans, wworst, stut, hit, sn, fn, iso, pv, nx, e, s, m, m2, ong, oc, two, dbl, lw, lw2, base, cnt, crowd, sig, pj, lg, run, pg, pf, lc, lf, capm, sa, sb, sab, saa, np, px, beat, rough, c2, ev, q1, q3) {
 	k = f SUBSEP d
 	n = W_n[k] + 0; n0 = n
 	GP[f, d] = 0; for (i = 1; i <= n; i++) if (W_iv[k, i] >= 500) { GP[f, d] = 1; break }
-	rate = n / WIN
 	minr = (d == "D") ? MINDN : MINUP
-	nom = (n >= 3) ? median_iv(k, n) : 0
-	reg = 0
-	if (d == "D" && nom > 0) {
-		span = 0
-		for (i = 1; i <= n; i++) { x = W_iv[k, i]; span += x; if (abs(x - nom) <= 0.2 * nom) reg++ }
-		reg = reg / n
-		if (B_ref[k] > 0 && reg < 0.8 && n > 1.08 * span / B_ref[k]) {
+	p50 = 0; p95 = 0; aw = 0; span = 0; own = 0
+	for (i = 1; i <= n; i++) span += W_iv[k, i]
+	trans = 0; b = 0; G = 0
+	if (R_n[k] > 0) { b = B_slot[k]; G = B_long[k] }
+	if (n >= 3) {
+		win_hist(k, n); p50 = win_q(n, 0.5); p95 = win_q(n, (d == "D") ? 0.95 : 0.97)
+		for (i = 1; i <= n; i++) if (abs(W_iv[k, i] - p50) <= 0.2 * p50) own++
+		own = own / n
+		aw = (d == "D") ? win_slot(k, n, p50) : p50
+		# A change of rate, looked for before the extras filter is tried: after a lobby at 20 a second, a
+		# rough match at 60 has both its intervals shorter, which extra packets between updates never do
+		# (they leave the long one where it was). Taken for extras, such a match once read as clean.
+		if (b > 0) {
+			if (d == "D") { if (abs(aw - b) > 0.2 * b && (p95 - G) * (aw - b) > 0 && abs(p95 - G) > 0.2 * G) trans = 1 }
+			else if (aw > 2 * b || aw < b / 2) trans = 1
+		}
+		if (d == "D" && !trans && B_ref[k] > 0 && own < 0.8 && n > 1.08 * span / B_ref[k]) {
 			n = extras_out(k, n, B_ref[k])
-			if (n != n0) { nom = median_iv(k, n); S_extra[k] += n0 - n; reg = -1 }
-		}
-	}
-	L_rate[k] = (nom > 0) ? 1000 / nom : 0
-	L_jit[k] = "-"; L_late[k] = "-"; L_lost[k] = "-"
-	if (rate >= minr && nom > 0) {
-		# skip the window where the rate changes (lobby to match). The PC's rate follows frame rate,
-		# so only a doubling or halving counts as a change there
-		trans = (P_nom[k] > 0 && abs(nom - P_nom[k]) / P_nom[k] > ((d == "D") ? 0.2 : 1.0))
-		if (d == "U" && P_nom[k] > 0 && nom < P_nom[k] / 2) trans = 1
-		base = W_tight[k] / n
-		base = (base > 0.2) ? int(base + 0.999) : 0
-		late = 0; lost = 0; dly = 0; gaps = 0; frz = 0; stut = 0; dev = 0; devn = 0; c2w = 0
-		wworst = 0
-		# A server's habit of leaving a slot empty (0.48.4). The first match on anything but Call of Duty, a
-		# Rocket League server in London, sent about 59 updates a second on a clock of 65: one slot in eleven
-		# was empty, and each read as an update gone missing, 10% of them, on a line that loses nothing. What
-		# marks it as the server's own rhythm and not loss is that it never leaves two empty in a row: in 72
-		# seconds, 417 gaps of two slots and one of three, where loss at that rate would give about forty.
-		# So over the session the gaps of one, two and three or more slots are counted (C_1, C_2, C_3); when
-		# two-slot gaps are common (3% of all, and enough that chance would promise twelve three-slot gaps) and three-slot gaps are under a quarter of what
-		# chance would make of them, a two-slot gap is ordinary and only what goes beyond it is missing.
-		cad = 0
-		if (d == "D" && !trans) {
-			for (i = 1; i <= n; i++) { x = W_iv[k, i] / nom; if (x < 1.5) C_1[k]++; else if (x < 2.5) C_2[k]++; else C_3[k]++ }
-			x = C_1[k] + C_2[k] + C_3[k]
-			# chance would have to promise at least twelve three-slot gaps before their absence means anything
-			if (C_2[k] >= 0.03 * x && C_2[k] * C_2[k] >= 12 * x && C_3[k] * x < 0.25 * C_2[k] * C_2[k]) cad = 1
-			# what the first windows counted as missing, before there was enough to tell, is taken back
-			# (0.48.5: the windows called rough for it too, which had set off the early warning in a clean match)
-			if (cad && !S_cad[k]) { S_lost[k] -= S_c2l[k]; if (S_lost[k] < 0) S_lost[k] = 0; S_gaps[k] -= S_c2g[k]; S_bad[k] -= S_c2b[k]; if (S_bad[k] < 0) S_bad[k] = 0; S_c2l[k] = 0; S_c2g[k] = 0; S_c2b[k] = 0 }
-			S_cad[k] = cad
-		}
-		for (i = 1; i <= n; i++) {
-			x = W_iv[k, i]
-			if (cad && x > 1.5 * nom && x < 2.5 * nom) { pb_add(k, 0); dev += abs(x - 2 * nom); devn++; continue }
-			if ((d == "D" && x > 1.75 * nom) || (d == "U" && x > 50 && x > 3 * nom)) {
-				rec = W_tg[k, i] - base
-				if (rec < 0) rec = 0
-				# a clump after the gap means packets were held up, not lost
-				miss = (rec > 0) ? int(x / nom) - 1 : int(x / nom + 0.5) - 1
-				if (cad) miss--          # one empty slot in any gap is the server's habit
-				if (miss < 1) miss = 1
-				if (rec > miss) rec = miss
-				if (d == "D" && !trans) for (pj = 1; pj <= rec; pj++) pb_add(k, x - pj * nom)
-				lost += miss - rec; dly += rec; gaps++
-				if (d == "D" && !trans && !cad && x < 2.5 * nom) { S_c2l[k] += miss - rec; S_c2g[k]++; c2w += miss - rec }
-				if (x > 100 && x > 3 * nom) frz++
-				if (x > 50 && x > 3 * nom) stut++
-				if (x > wworst) wworst = x
-			} else {
-				if (d == "D" && x > 1.4 * nom) late++
-				if (d == "D" && !trans) pb_add(k, x - nom)
-				dev += abs(x - nom); devn++
+			if (n != n0) {
+				S_extra[k] += n0 - n; win_hist(k, n); p50 = win_q(n, 0.5); p95 = win_q(n, 0.95); own = -1
+				span = 0; for (i = 1; i <= n; i++) span += W_iv[k, i]
+				aw = win_slot(k, n, p50)
 			}
 		}
+	}
+	if (trans) {
+		if (d == "D") {
+			if (aw > b && PW_on[k]) {
+				S_naive[k] -= PW_lost[k]; S_two[k] -= PW_two[k]; S_late[k] -= PW_late[k]; S_dly[k] -= PW_dly[k]; S_bad[k] -= PW_bad[k]; S_c2b[k] -= PW_c2b[k]; S_stut[k] -= PW_stut[k]; S_frz[k] -= PW_frz[k]
+				if (S_naive[k] < 0) S_naive[k] = 0; if (S_two[k] < 0) S_two[k] = 0; if (S_late[k] < 0) S_late[k] = 0; if (S_dly[k] < 0) S_dly[k] = 0
+				if (S_bad[k] < 0) S_bad[k] = 0; if (S_c2b[k] < 0) S_c2b[k] = 0; if (S_stut[k] < 0) S_stut[k] = 0; if (S_frz[k] < 0) S_frz[k] = 0
+				# and what it gave the habit test: slow updates read against the old slot look like doubles
+				C_n[k] -= PW_n[k]; C_2[k] -= PW_two[k]; C_d[k] -= PW_dbl[k]; C_e[k] -= PW_ev[k]
+				if (C_n[k] < 0) C_n[k] = 0; if (C_2[k] < 0) C_2[k] = 0; if (C_d[k] < 0) C_d[k] = 0; if (C_e[k] < 0) C_e[k] = 0
+			}
+			epoch_bank(k)
+		}
+		R_n[k] = 0; U_run[k] = 0; U_pg[k] = 0; U_pf[k] = 0
+	}
+	if (R_n[k] == 0) { b = aw; G = p95 }
+	if (b > 0 && G < b) G = b
+	# Where the long interval is a whole slot longer than the typical one, on a server that keeps a beat and
+	# has no habit of leaving slots empty, it is loss that put it there: one update in twenty or more going
+	# missing must not become what waits are measured from.
+	if (d == "D" && b > 0 && G >= 1.75 * b && S_win[k] >= 3 && isgrid(k) && !habitual(k)) G = b
+	PW_on[k] = 0
+	L_rate[k] = (span > 0) ? 1000 * n / span : 0
+	L_jit[k] = "-"; L_late[k] = "-"; L_lost[k] = "-"
+	live = (b > 0 && n >= 1 && 1000 / b >= minr)
+	# A window with little in it is scored when the other side was still going at its usual rate: that is
+	# an outage, or heavy loss. With both sides thin the stream has stopped, or the game has paused.
+	if (live && n < minr * WIN) {
+		if (d == "D") { y = B_slot[f SUBSEP "U"] + 0; live = (y > 0 && W_n[f SUBSEP "U"] >= 0.5 * WIN * 1000 / y) }
+		else { y = B_slot[f SUBSEP "D"] + 0; live = (y > 0 && W_dn[f] >= 0.5 * WIN * 1000 / y) }
+	}
+	if (d == "D") W_dn[f] = n0
+	crowd = 0
+	if (live) {
+		F = (b > 30) ? b : 30; LT = F / 2
+		tol = 0.2 * b
+		Gs = (G >= 1.3 * b) ? G : b
+		thr = 1.75 * b
+		late = 0; lost = 0; dly = 0; gaps = 0; frz = 0; stut = 0; hit = 0; sn = 0; fn = 0; dev = 0; devn = 0; wworst = 0; ong = 0; two = 0; dbl = 0; ev = 0; lw = 0; beat = 0; rough = 0; c2 = 0
+		# more arrivals than the beat allows: extra packets between updates, whose spacing says nothing of jitter
+		crowd = (n > 1.15 * span / b)
+		if (d == "D") {
+			# (or one in seven of its intervals is under half a slot: on a beat, even a rough one, few are)
+			cnt = 0; for (i = 1; i <= n; i++) if (W_iv[k, i] < 0.5 * b) cnt++
+			if (cnt >= 0.15 * n) crowd = 1
+			base = W_tight[k] / n; base = (base > 0.2) ? int(base + 0.999) : 0
+			sa = 0; sb = 0; sab = 0; saa = 0; np = 0; px = ""
+			q1 = 0; q3 = 0
+			if (p50 > 0) {
+				q1 = win_q(n, 0.25); q3 = win_q(n, 0.75)
+				if (q3 - q1 > 0.2 * p50) {
+					y = (q1 + q3) / 2; a = 0.25 * (q3 - q1); cnt = 0
+					for (i = 1; i <= n; i++) if (abs(W_iv[k, i] - y) <= a) cnt++
+					if (cnt >= 0.05 * n) q1 = 0
+				} else q1 = 0
+			}
+			for (i = 1; i <= n; i++) {
+				x = W_iv[k, i]; e = x - G; s = x / b
+				m = int(s + 0.5); if (m < 1) m = 1
+				oc = (s >= 0.5 && abs(x - m * b) <= tol); if (oc) ong++
+				if (x < thr) {
+					if (e >= LT) late++
+					if (!crowd) {
+						if (q1 > 0) { y = abs(x - q1); if (abs(x - q3) < y) y = abs(x - q3) }
+						else { y = abs(x - b); if (G >= 1.3 * b && abs(x - G) < y) y = abs(x - G) }
+						dev += y; devn++
+					}
+					# does one interval's error come back in the next? (see isgrid)
+					if (px != "") { sa += px; sb += x; sab += px * x; saa += px * px; np++ }
+					px = x
+					if (!trans) pb_add(k, x - b)
+					continue
+				}
+				px = ""
+				pv = (i > 1) ? W_iv[k, i - 1] : W_px[k] + 0
+				# a long interval: an update lost, or held up on the way
+				rec = W_tg[k, i] - base; if (rec < 0) rec = 0
+				cnt = 0
+				if (rec == 0 && i < n && W_iv[k, i + 1] < 0.6 * b) {
+					# short ones after it: they came late, together. Missing is the slots the stretch spans
+					# less the updates that arrived in it.
+					y = x
+					for (j = i + 1; j <= n && cnt < 30 && W_iv[k, j] < 0.6 * b; j++) { y += W_iv[k, j]; cnt++ }
+					m2 = int(y / b + 0.5)
+					miss = m2 - 1 - cnt; if (miss < 0) miss = 0
+					a = x
+					for (pj = 1; pj <= cnt + 1; pj++) {
+						lt = a - (miss + pj) * b
+						if (lt >= LT && e >= LT) late++
+						if (!trans) pb_add(k, lt)
+						if (pj <= cnt) a += W_iv[k, i + pj]
+					}
+					if (abs(y - m2 * b) <= tol) ong += cnt + 1 - oc
+				} else if (rec > 0) {
+					# a clump after the gap: packets held up and let go together
+					miss = int(s) - 1; if (miss < 1) miss = 1
+					if (rec > miss) rec = miss
+					for (pj = 1; pj <= rec; pj++) { if (x - pj * b >= LT && e >= LT) dly++; if (!trans) pb_add(k, x - pj * b) }
+					miss -= rec
+				} else miss = m - 1
+				nx = (i + cnt < n) ? W_iv[k, i + cnt + 1] : 0
+				i += cnt
+				gaps++; lost += miss
+				# what the habit test goes by: one-slot gaps, and how often two empty slots come side by side
+				if (miss == 1 && s < 2.5) two++
+				if (miss >= 1) { dbl += (miss > 3) ? 2 : miss - 1; ev += (miss > 3) ? 3 : miss }
+				# a wait with another as long beside it may be the server sending slowly, not stalling
+				iso = !(pv >= 0.5 * x || nx >= 0.5 * x)
+				e = x - Gs
+				if (e >= 1.25 * F) hit++
+				if (e >= 48 && e >= 1.75 * b) { stut++; if (!iso) sn++ }
+				if (e >= 95 && e >= 1.75 * b) { frz++; if (!iso) fn++ }
+				if (x > wworst) wworst = x
+			}
+			W_px[k] = W_iv[k, n]
+			# No more can be missing than the window has room for at its own slot. Updates that arrived
+			# bunched in an unsteady window were counted as one arrival, and here are counted singly (beyond
+			# what this server's updates ordinarily carry: one in ten of them being two packets is not a bunch).
+			cnt = 0
+			if (own >= 0 && own < 0.8) { cnt = int(W_tight[k] - B_tgm[k] * n - 2 * sqr(B_tgm[k] * n) - 1); if (cnt < 0) cnt = 0 }
+			capm = crowd ? 0 : int(span / ((aw > 0) ? aw : b) + 0.5) - n - cnt
+			if (capm < 0) capm = 0
+			capm += 1 + int(0.004 * n)
+			if (lost > capm) { if (lost > 2 * capm) { two = 0; dbl = 0; ev = 0 } lost = capm; if (two > lost) two = lost; if (ev > lost) ev = lost }
+			lw = lost - habit(k) * (n + lost); if (lw < 0) lw = 0
+			# a beat shows in the intervals being even, or in each one's error being made good by the next
+			beat = (ong >= 0.8 * n)
+			if (!beat && np >= 8) { y = saa / np - (sa / np) * (sa / np); if (y > 0 && sab / np - (sa / np) * (sb / np) <= -0.25 * y) beat = 1 }
+			# with no beat in this window nothing in it is called missing
+			if (!beat) lw = 0
+		} else {
+			# The PC. A pause is a long interval, or two with a packet between. Three and more in a row are the
+			# game sending slowly (watching, dead, a menu), which is not the PC stopping, and what the first two
+			# were counted for is taken back. A client whose ordinary long interval is long already (a keepalive
+			# between inputs) has G to say so.
+			run = U_run[k] + 0; pg = U_pg[k] + 0; pf = U_pf[k] + 0; lc = 0; lf = 0
+			for (i = 1; i <= n; i++) {
+				x = W_iv[k, i]
+				lg = (x - G >= 50 && x > 3 * b)
+				if (lg) {
+					run++
+					if (run <= 2) { gaps++; lc++; if (x - G >= 100) { frz++; lf++ } if (x > wworst) wworst = x }
+					else if (run == 3) {
+						gaps -= lc; frz -= lf; lc = 0; lf = 0
+						if (pg > 0) { S_gaps[k] -= pg; S_frz[k] -= pf; if (S_gaps[k] < 0) S_gaps[k] = 0; if (S_frz[k] < 0) S_frz[k] = 0; pg = 0; pf = 0 }
+					}
+				} else {
+					run = 0; lc = 0; lf = 0; pg = 0; pf = 0
+					if (x < 1.75 * b) { dev += abs(x - b); devn++ }
+				}
+			}
+			if (trans) { U_run[k] = 0; U_pg[k] = 0; U_pf[k] = 0 }
+			else { U_run[k] = run; U_pg[k] = (run >= 1 && run <= 2) ? pg + lc : 0; U_pf[k] = (run >= 1 && run <= 2) ? pf + lf : 0 }
+		}
 		L_jit[k] = (devn > 0) ? dev / devn : 0
-		L_late[k] = 100 * (late + dly) / (n + lost)
-		L_lost[k] = 100 * lost / (n + lost)
+		L_late[k] = 100 * (late + dly) / (n + lw)
+		L_lost[k] = (d == "D" && !beat) ? "-" : 100 * lw / (n + lw)
+		# a wait that stands alone is a freeze whatever the rate: counted even in a window where the rate changed
+		if (trans && d == "D" && F_active[f]) { S_frz[k] += frz - fn; S_stut[k] += stut - sn; if (stut - sn > 0 && wworst > S_worst[k]) S_worst[k] = wworst }
 		if (!trans) {
-			S_ticks[k] += n; S_late[k] += late; S_lost[k] += lost; S_dly[k] += dly
+			S_ticks[k] += n; S_late[k] += late; S_naive[k] += lost; S_two[k] += two; S_dly[k] += dly
 			S_gaps[k] += gaps; S_frz[k] += frz; S_stut[k] += stut; S_dev[k] += dev; S_devn[k] += devn
-			S_win[k]++
+			S_win[k]++; S_cnt[k] += n; S_span[k] += span
 			if (wworst > S_worst[k]) S_worst[k] = wworst
-			if (stut > 0 || (late + lost + dly) / (n + lost) > 0.05) { S_bad[k]++; if (stut == 0 && (late + lost - c2w + dly) / (n + lost) <= 0.05) S_c2b[k]++ }
-			S_rate[k, ++S_rn[k]] = 1000 / nom
+			if (d == "D") {
+				if (beat) S_grid[k]++
+				C_n[k] += n; C_2[k] += two; C_d[k] += dbl; C_e[k] += ev
+				# rough: a stutter, a wait a game is unlikely to hide, or one update in twenty late or missing.
+				# A window rough only for its one-slot gaps is noted apart, and taken back if those turn out to
+				# be the server's habit.
+				if (stut > 0 || hit > 0 || (late + lw + dly) / (n + lw) > 0.05) {
+					S_bad[k]++; rough = 1
+					lw2 = lw - two; if (lw2 < 0) lw2 = 0
+					if (stut == 0 && hit == 0 && (late + lw2 + dly) / (n + lw2) <= 0.05) { S_c2b[k]++; c2 = 1 }
+				}
+				PW_on[k] = 1; PW_lost[k] = lost; PW_two[k] = two; PW_late[k] = late; PW_dly[k] = dly; PW_bad[k] = rough; PW_c2b[k] = c2; PW_stut[k] = sn; PW_frz[k] = fn; PW_n[k] = n; PW_dbl[k] = dbl; PW_ev[k] = ev
+			}
+			# (kept for a match only: a stream that never becomes one would add to these for ever)
+			if (F_active[f] && S_rn[k] < 4000) {
+				S_rate[k, ++S_rn[k]] = (span > 0) ? 1000 * n / span : 1000 / b; S_slot[k, S_rn[k]] = b
+				if (S_rn[k] > S_rmax[k]) S_rmax[k] = S_rn[k]
+			}
 		}
 	}
-	if (nom > 0) P_nom[k] = nom
+	if (b > 0) P_nom[k] = b
+	if (aw > 0) {
+		# Extra packets between a server's updates crowd a window and pull its typical interval down while
+		# its long interval stays where it was. Such a window says nothing of what this stream's normal is,
+		# however long the spell lasts; a real change of rate is steady at its new interval, or moves both.
+		sig = (d == "D" && R_n[k] > 0 && !trans && own >= 0 && own < 0.8 && n > 1.15 * span / B_slot[k] && abs(p95 - B_long[k]) <= 0.2 * B_long[k])
+		if (d == "D" && live && !trans && own >= 0 && crowd) S_crowd[k]++
+		if (!sig) { ring_put(k, aw, p95, (n > 0) ? W_tight[k] / n : 0); B_slot[k] = ring_med(k, 1); B_long[k] = ring_med(k, 2); B_tgm[k] = ring_med(k, 3) }
+	}
 	if (d == "D") {
-		if (reg >= 0.8 && !trans && rate >= minr) { B_ref[k] = nom; B_tg[k] = W_tight[k] / n; B_age[k] = 0 }
+		if (own >= 0.8 && !trans && live) { B_ref[k] = p50; B_tg[k] = W_tight[k] / n; B_age[k] = 0 }
 		else B_age[k]++
 	}
 	# not in a stream's first minute (a pre-game lobby lasts about forty seconds): a game in its lobby keeps other servers to hand, and holding the
 	# one it is on makes that one look slower than the rest (seen: Call of Duty hopping between two every 15 s)
-	if (d == "D" && F_active[f] && nom > 0 && rate >= minr && S_win[k] >= 12) pb_ask(f, nom)
+	if (d == "D" && F_active[f] && live && S_win[k] >= 12) pb_ask(f, b)
 	for (i = 0; i <= n0; i++) { delete W_iv[k, i]; delete W_tg[k, i] }
 	W_n[k] = 0; W_tight[k] = 0
 }
 
-function median_rate(k,    n, i, j, v, A) {
+function median_rate(k, slot,    n, i, j, v, A) {
 	n = S_rn[k] + 0
 	if (n == 0) return 0
-	for (i = 1; i <= n; i++) A[i] = S_rate[k, i]
+	for (i = 1; i <= n; i++) A[i] = slot ? S_slot[k, i] : S_rate[k, i]
 	for (i = 2; i <= n; i++) { v = A[i]; for (j = i - 1; j >= 1 && A[j] > v; j--) A[j + 1] = A[j]; A[j + 1] = v }
 	return A[int((n + 1) / 2)]
 }
@@ -830,16 +1151,18 @@ function session_start(f, sec,    d, k, i, di) {
 	# server, wait (matchmaking, loading), then start the real stream; that wait is not a stutter.
 	for (di = 1; di <= 2; di++) {
 		d = (di == 1) ? "D" : "U"; k = f SUBSEP d
-		for (i = 1; i <= S_rn[k] + 0; i++) delete S_rate[k, i]
+		for (i = 1; i <= S_rmax[k] + 0; i++) { delete S_rate[k, i]; delete S_slot[k, i] }
+		S_rmax[k] = 0
 		for (i = 0; i <= 40; i++) delete S_pb[k, i]
-		S_rn[k] = 0; S_ticks[k] = 0; S_late[k] = 0; S_lost[k] = 0; S_dly[k] = 0; S_gaps[k] = 0
-		S_frz[k] = 0; S_stut[k] = 0; S_dev[k] = 0; S_devn[k] = 0; S_win[k] = 0; S_bad[k] = 0; S_worst[k] = 0; S_extra[k] = 0; C_1[k] = 0; C_2[k] = 0; C_3[k] = 0; S_cad[k] = 0; S_c2l[k] = 0; S_c2g[k] = 0; S_c2b[k] = 0
+		S_rn[k] = 0; S_ticks[k] = 0; S_late[k] = 0; S_naive[k] = 0; S_two[k] = 0; S_dly[k] = 0; S_gaps[k] = 0
+		S_frz[k] = 0; S_stut[k] = 0; S_dev[k] = 0; S_devn[k] = 0; S_win[k] = 0; S_bad[k] = 0; S_worst[k] = 0; S_extra[k] = 0
+		S_grid[k] = 0; S_c2b[k] = 0; S_cnt[k] = 0; S_span[k] = 0; C_n[k] = 0; C_2[k] = 0; C_d[k] = 0; C_e[k] = 0; S_hab[k] = 0; O_ticks[k] = 0; O_naive[k] = 0; O_two[k] = 0; S_crowd[k] = 0; U_run[k] = 0; U_pg[k] = 0; U_pf[k] = 0; PW_on[k] = 0
 	}
 	if (sec - QUALIFY - 2 > F_first[f]) F_first[f] = sec - QUALIFY - 2
 	FT_n[f] = 0; FTP_n[f] = 0; F_ft0[f] = sec
 	F_sid[f] = sec "_" (++SIDN)
 	F_pbn[f] = 0; F_pbv[f] = ""; F_pbc[f] = 0; pb_read()
-	F_moved[f] = 0; snap_wipe(f)
+	F_moved[f] = 0; snap_wipe(f); blame_wipe(f)
 	stk = F_lip[f] ":" F_lport[f] ">" F_rport[f]
 	if (!(stk in ST_f) || !(ST_f[stk] in F_seen) || !F_active[ST_f[stk]] || ST_f[stk] == f) { ST_f[stk] = f; ST_cur[stk] = F_rip[f]; ST_n[stk] = 0 }
 	F_unn[f] = (NGP > 0 && kindof(F_rport[f], F_rip[f]) == "") ? 1 : 0
@@ -879,12 +1202,35 @@ function probe_score(pfx, kind,    n, jit, loss, med, A, B, L, s) {
 # session over, the slow seconds counted as eight freezes, and the server lost 20 points for the match ending.
 # So the running totals are noted at the end of every window (the last nine are kept), and a session that
 # ends within thirty seconds of moving address is scored as it stood ten seconds before the move.
-function snap(f,    i, d, k, di) {
-	i = (SN_n[f]++) % 9; SN_t[f, i] = cursec
-	for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; k = f SUBSEP d; SN_ticks[f, i, d] = S_ticks[k] + 0; SN_late[f, i, d] = S_late[k] + 0; SN_lost[f, i, d] = S_lost[k] + 0; SN_dly[f, i, d] = S_dly[k] + 0; SN_gaps[f, i, d] = S_gaps[k] + 0; SN_frz[f, i, d] = S_frz[k] + 0; SN_stut[f, i, d] = S_stut[k] + 0; SN_dev[f, i, d] = S_dev[k] + 0; SN_devn[f, i, d] = S_devn[k] + 0; SN_win[f, i, d] = S_win[k] + 0; SN_bad[f, i, d] = S_bad[k] + 0; SN_worst[f, i, d] = S_worst[k] + 0; SN_rn[f, i, d] = S_rn[k] + 0; SN_extra[f, i, d] = S_extra[k] + 0 }
+# the running totals a snapshot keeps, by number
+function sget(k, j) {
+	if (j == 1) return S_ticks[k] + 0; if (j == 2) return S_late[k] + 0; if (j == 3) return S_naive[k] + 0; if (j == 4) return S_dly[k] + 0
+	if (j == 5) return S_gaps[k] + 0; if (j == 6) return S_frz[k] + 0; if (j == 7) return S_stut[k] + 0; if (j == 8) return S_dev[k] + 0
+	if (j == 9) return S_devn[k] + 0; if (j == 10) return S_win[k] + 0; if (j == 11) return S_bad[k] + 0; if (j == 12) return S_worst[k] + 0
+	if (j == 13) return S_rn[k] + 0; if (j == 14) return S_extra[k] + 0; if (j == 15) return S_two[k] + 0; if (j == 16) return S_grid[k] + 0
+	if (j == 17) return S_c2b[k] + 0; if (j == 18) return S_cnt[k] + 0; if (j == 19) return S_span[k] + 0
+	if (j == 20) return C_n[k] + 0; if (j == 21) return C_2[k] + 0; if (j == 22) return C_d[k] + 0; if (j == 23) return C_e[k] + 0
+	if (j == 24) return S_hab[k] + 0; if (j == 25) return O_ticks[k] + 0; if (j == 26) return O_naive[k] + 0; if (j == 27) return O_two[k] + 0
+	return S_crowd[k] + 0
 }
-function snap_load(f, b,    d, k, di) {
-	for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; k = f SUBSEP d; S_ticks[k] = SN_ticks[f, b, d]; S_late[k] = SN_late[f, b, d]; S_lost[k] = SN_lost[f, b, d]; S_dly[k] = SN_dly[f, b, d]; S_gaps[k] = SN_gaps[f, b, d]; S_frz[k] = SN_frz[f, b, d]; S_stut[k] = SN_stut[f, b, d]; S_dev[k] = SN_dev[f, b, d]; S_devn[k] = SN_devn[f, b, d]; S_win[k] = SN_win[f, b, d]; S_bad[k] = SN_bad[f, b, d]; S_worst[k] = SN_worst[f, b, d]; S_rn[k] = SN_rn[f, b, d]; S_extra[k] = SN_extra[f, b, d] }
+function sset(k, j, v) {
+	if (j == 1) S_ticks[k] = v; else if (j == 2) S_late[k] = v; else if (j == 3) S_naive[k] = v; else if (j == 4) S_dly[k] = v
+	else if (j == 5) S_gaps[k] = v; else if (j == 6) S_frz[k] = v; else if (j == 7) S_stut[k] = v; else if (j == 8) S_dev[k] = v
+	else if (j == 9) S_devn[k] = v; else if (j == 10) S_win[k] = v; else if (j == 11) S_bad[k] = v; else if (j == 12) S_worst[k] = v
+	else if (j == 13) S_rn[k] = v; else if (j == 14) S_extra[k] = v; else if (j == 15) S_two[k] = v; else if (j == 16) S_grid[k] = v
+	else if (j == 17) S_c2b[k] = v; else if (j == 18) S_cnt[k] = v; else if (j == 19) S_span[k] = v
+	else if (j == 20) C_n[k] = v; else if (j == 21) C_2[k] = v; else if (j == 22) C_d[k] = v; else if (j == 23) C_e[k] = v
+	else if (j == 24) S_hab[k] = v; else if (j == 25) O_ticks[k] = v; else if (j == 26) O_naive[k] = v; else if (j == 27) O_two[k] = v
+	else S_crowd[k] = v
+}
+function snap(f,    i, d, k, di, j) {
+	i = (SN_n[f]++) % 9; SN_t[f, i] = cursec
+	for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; k = f SUBSEP d; for (j = 1; j <= SNV; j++) SN[f, i, d, j] = sget(k, j) }
+}
+function snap_load(f, b,    d, k, di, j) {
+	for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; k = f SUBSEP d; for (j = 1; j <= SNV; j++) sset(k, j, SN[f, b, d, j]) }
+	# a pause counted at the end of a window that has just been taken back is not waiting to be taken back again
+	U_pg[f SUBSEP "U"] = 0; U_pf[f SUBSEP "U"] = 0; PW_on[f SUBSEP "D"] = 0
 }
 # The game pausing is nobody's fault (0.48.2). An audit of sixty of the owner's matches against their own
 # per-second timelines found the same shape again and again where a match ends or a round changes: the
@@ -913,28 +1259,29 @@ function tail_off(f,    i, b, bt, d, k, di, cut, kd, ku, mv, bf, tf, tt) {
 	mv = (F_movet[f] > 0 && F_last[f] - F_movet[f] <= 30)
 	cut = mv ? F_movet[f] - 10 : F_last[f] - 10; b = -1; bt = 0
 	for (i = 0; i < 9; i++) if (((f, i) in SN_t) && SN_t[f, i] <= cut && SN_t[f, i] > bt) { b = i; bt = SN_t[f, i] }
-	if (b < 0 || SN_win[f, b, "D"] < 6) return
+	if (b < 0 || SN[f, b, "D", 10] < 6) return
 	kd = f SUBSEP "D"; ku = f SUBSEP "U"
 	if (!mv) {
 		# only where the faults crowd into the ending: five times as thick there as in the match before it.
 		# A match that was rough all through keeps its last seconds, which were no different from the rest
-		bf = SN_frz[f, b, "D"] + SN_stut[f, b, "D"] + SN_lost[f, b, "D"] + SN_frz[f, b, "U"]
-		tf = S_frz[kd] + S_stut[kd] + S_lost[kd] + S_frz[ku] - bf
-		tt = S_ticks[kd] - SN_ticks[f, b, "D"]; if (tt < 1) tt = 1
-		if (tf <= 0 || tf * SN_ticks[f, b, "D"] <= 5 * bf * tt) return
+		# (one-slot gaps are left out of the count: on a server with empty slots of its own they are everywhere)
+		bf = SN[f, b, "D", 6] + SN[f, b, "D", 7] + SN[f, b, "D", 3] - SN[f, b, "D", 15] + SN[f, b, "U", 6]
+		tf = S_frz[kd] + S_stut[kd] + S_naive[kd] - S_two[kd] + S_frz[ku] - bf
+		tt = S_ticks[kd] - SN[f, b, "D", 1]; if (tt < 1) tt = 1
+		if (tf <= 0 || tf * SN[f, b, "D", 1] <= 5 * bf * tt) return
 	}
 	snap_load(f, b)
 	F_tailcut[f] = int(F_last[f] - bt)
 	print "TAIL " F_sid[f] " the last " F_tailcut[f] " s not scored: " (mv ? "the match ended and the game moved on" : "the match was ending")
 }
-function snap_wipe(f,    i, d, di) {
-	for (i = 0; i < 9; i++) { delete SN_t[f, i]; for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; delete SN_ticks[f, i, d]; delete SN_late[f, i, d]; delete SN_lost[f, i, d]; delete SN_dly[f, i, d]; delete SN_gaps[f, i, d]; delete SN_frz[f, i, d]; delete SN_stut[f, i, d]; delete SN_dev[f, i, d]; delete SN_devn[f, i, d]; delete SN_win[f, i, d]; delete SN_bad[f, i, d]; delete SN_worst[f, i, d]; delete SN_rn[f, i, d]; delete SN_extra[f, i, d] } }
+function snap_wipe(f,    i, d, di, j) {
+	for (i = 0; i < 9; i++) { delete SN_t[f, i]; for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; for (j = 1; j <= SNV; j++) delete SN[f, i, d, j] } }
 	delete SN_n[f]; delete F_movet[f]; delete F_tailcut[f]; delete F_gpause[f]; delete F_pskip[f]; delete GP[f, "D"]; delete GP[f, "U"]
 }
 
 function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel, dlate, dlost, dclump, dfrz, dstut, dbad, p10,
 		uhz, unom, ujit, ujrel, ustall, uhitch, upp, s_srv, s_route, s_line, s_pc, s_lan, overall, rating, reliable,
-		wsum, w, i, kk, mk, msum, dj, df, trl, code, vtext, farkind, route_ign, s_route_shown, line_ign, s_line_shown, conf, cwhy, s_pc_shown, pc_low, loc, rep, out, ip, when, note, avg, sumfile, wan_avg,
+		wsum, w, i, kk, mk, msum, dj, df, trl, grid, hab, mis, dF, djf, bn, bf, code, vtext, farkind, route_ign, s_route_shown, line_ign, s_line_shown, conf, cwhy, s_pc_shown, pc_low, loc, rep, out, ip, when, note, avg, sumfile, wan_avg,
 		y_srv, y_route, y_line, y_pc) {
 	kd = f SUBSEP "D"; ku = f SUBSEP "U"
 	ip = F_rip[f]
@@ -971,19 +1318,27 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	}
 
 	# --- server rhythm (downstream)
-	tick = median_rate(kd); dnom = 1000 / tick
+	# the slot is the server's own interval; the rate is what arrived, which on a server that leaves slots
+	# empty is fewer than its clock ticks (Rocket League: a 15.4 ms slot, 59 updates a second)
+	dnom = median_rate(kd, 1); tick = median_rate(kd)
+	grid = isgrid(kd); hab = habit(kd)
+	mis = grid ? missing(kd) : 0
+	dF = (dnom > 30) ? dnom : 30
 	djit = (S_devn[kd] > 0) ? S_dev[kd] / S_devn[kd] : 0
-	djrel = 100 * djit / dnom
-	dlate = 100 * S_late[kd] / (S_ticks[kd] + S_lost[kd])
-	dclump = 100 * S_dly[kd] / (S_ticks[kd] + S_lost[kd])
-	dlost = 100 * S_lost[kd] / (S_ticks[kd] + S_lost[kd])
+	if (!grid) djit = 0                  # no beat to be uneven against
+	djrel = 100 * djit / dnom; djf = 100 * djit / dF
+	dlate = 100 * S_late[kd] / (S_ticks[kd] + mis)
+	dclump = 100 * S_dly[kd] / (S_ticks[kd] + mis)
+	dlost = 100 * mis / (S_ticks[kd] + mis)
 
 	# A port nobody has named has to look like a game before it is kept: two minutes of play, and a
 	# steady stream of updates. Calls and launchers use unknown ports too; they come in short bursts,
 	# or at a rate that keeps changing, which shows here as missing updates. A game on the built-in
 	# list, or one the owner has named or added, is always kept. (NGP is 0 only in tests run without
 	# the label files.)
-	if (NGP > 0 && kindof(F_rport[f], ip) == "" && (dsec < 120 || dlost >= 15)) {
+	# (Where the stream keeps no beat there is nothing missing to count: it is kept unless it was rough for a
+	# third of its length, so that another player's machine hosting a match can still be given a name.)
+	if (NGP > 0 && kindof(F_rport[f], ip) == "" && (dsec < 120 || (grid ? dlost >= 15 : 100 * roughwin(kd) >= 30 * S_win[kd]))) {
 		kk = (dsec < 120) ? "short" : "unsteady"
 		print "END " F_sid[f] " " ip " not kept: unnamed port " F_rport[f] ", " kk
 		skip_note(ip, F_rport[f], sec); SK_n[ip ":" F_rport[f]] += 300; SK_why[ip ":" F_rport[f]] = kk
@@ -995,16 +1350,18 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 		return
 	}
 	dfrz = S_frz[kd] + 0; dstut = S_stut[kd] + 0
-	dbad = 100 * S_bad[kd] / S_win[kd]
+	dbad = 100 * roughwin(kd) / S_win[kd]
 	p10 = 600 / dsec
-	s_srv = 100 - clamp((djrel - 5) * 1.5, 0, 30) - clamp((dlate + dclump) * 4, 0, 25) - clamp(dlost * 12, 0, 35) - clamp(dstut * p10 / 10 * 2, 0, 30) - clamp(dfrz * p10 * 5, 0, 20) - clamp((dbad - 5) * 0.4, 0, 20)
+	# Jitter and lateness are judged against what a game can hide, one update or 30 ms (0.50.0): as shares of
+	# the server's own interval they cost a fast server points for unevenness nobody can feel.
+	s_srv = 100 - clamp((djf - 10) * 1.5, 0, 30) - clamp((dlate + dclump) * 4, 0, 25) - clamp((dlost - 0.1) * 12, 0, 35) - clamp((dlost - 3) * 3, 0, 15) - clamp(dstut * p10 / 10 * 2, 0, 30) - clamp(dfrz * p10 * 5, 0, 20) - clamp((dbad - 5) * 0.4, 0, 20)
 	s_srv = int(clamp(s_srv, 0, 100) + 0.5)
 	WN = 0
-	why_add(clamp((djrel - 5) * 1.5, 0, 30), sprintf("Uneven timing: jitter was %.0f%% of one update", djrel))
+	why_add(clamp((djf - 10) * 1.5, 0, 30), sprintf("Uneven timing: jitter of %.1f ms", djit))
 	why_add(clamp((dlate + dclump) * 4, 0, 25), sprintf("%.1f%% of updates came late or in clumps", dlate + dclump))
 	# "seem to": the router sees gaps, not what the server sent (0.49.0). Three wrong scores in one week were
 	# this figure stated as fact when it was a reading of the gaps.
-	why_add(clamp(dlost * 12, 0, 35), sprintf("%.2f%% of updates seem to be missing", dlost))
+	why_add(clamp((dlost - 0.1) * 12, 0, 35) + clamp((dlost - 3) * 3, 0, 15), sprintf("%.2f%% of updates seem to be missing", dlost))
 	why_add(clamp(dstut * p10 / 10 * 2, 0, 30), plural(dstut, "stutter") " over 50 ms")
 	why_add(clamp(dfrz * p10 * 5, 0, 20), plural(dfrz, "freeze") " over 100 ms")
 	why_add(clamp((dbad - 5) * 0.4, 0, 20), sprintf("Rough for %.0f%% of the match", dbad))
@@ -1051,6 +1408,17 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	# fourteen matches that had lost nothing.
 	line_ign = 0; s_line_shown = s_line
 	if (s_line != "-" && s_srv >= 80 && s_line < s_srv) { line_ign = 1; s_line = "-" }
+	# And by when (0.50.0): pings that were no worse in the seconds the stream stalled than in the rest of the
+	# match are a habit of whatever answers them, not the cause, and do not count; pings that went wrong with
+	# the stream are the cause, however good their sums look.
+	bn = blame(f, "near"); bf = blame(f, "far")
+	if (bn == 1 && farkind != "server" && farkind != "serverudp" && PS["far_ip"] == PS["near_ip"]) bf = -1
+	if (s_srv < 80) {
+		if (s_route != "-" && s_route < 70 && bf == 0) { route_ign = 2; s_route = "-" }
+		if (s_line != "-" && s_line < 70 && bn == 0) { line_ign = 2; s_line = "-" }
+		if (bn == 1 && s_line_shown != "-") { if (s_line_shown > 65) s_line_shown = 65; s_line = s_line_shown; line_ign = 0; y_line = "Its pings went wrong in the same seconds the game's updates did" }
+		else if (bf == 1 && s_route_shown != "-") { if (s_route_shown > 65) s_route_shown = 65; s_route = s_route_shown; route_ign = 0; y_route = "Its pings went wrong in the same seconds the game's updates did" }
+	} else { bn = -1; bf = -1 }
 
 	# --- overall
 	wsum = 0; overall = 0
@@ -1071,18 +1439,30 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	} else rating = s_srv
 	s_route = s_route_shown; s_pc = s_pc_shown
 	pc_low = (PCSCORE != 0 && s_pc != "-" && s_pc < 65)
-	reliable = ((s_line == "-" || s_line >= 70) && dsec >= 60) ? 1 : 0
+	reliable = ((s_line == "-" || s_line >= 70) && dsec >= 60 && !(bn == 1 && s_srv < 80)) ? 1 : 0
 
 	# --- verdict
 	if (dsec < 60) {
 		code = "short"
 		vtext = "Under a minute of play was analysed, which is too little to judge fairly. The figures are for information only."
+	} else if (bn == 1 && s_srv < 70) {
+		code = "line"
+		vtext = sprintf("Your own line. In %d of the %d seconds the game's updates stalled, pings to your provider's first hop were slow or lost as well. The server can't be judged fairly from this match.", BIB[f, "near"], BI[f, "near"])
 	} else if (s_line != "-" && s_line < 70) {
 		code = "line"
 		vtext = "Your own line was unstable (first ISP hop). The server can't be judged fairly from this match."
 	} else if (pc_low && s_srv >= 70) {
 		code = "pc"
 		vtext = "Your PC sent its updates unevenly (stalls or hitches). Check for frame drops; the server looked fine."
+	} else if (s_srv < 70 && bf == 1) {
+		code = "route"
+		vtext = sprintf("The route to this server. In %d of the %d seconds its updates stalled, pings %s were slow or lost as well%s.", BIB[f, "far"], BI[f, "far"], (farkind ~ /^server/) ? "to it" : "towards it", (bn == 0) ? ", while your own line stayed steady" : "")
+	} else if (s_srv < 70 && bf == 0 && farkind ~ /^server/) {
+		code = "server"
+		vtext = "The server itself. When its updates stalled, pings to it" ((bn == 0) ? " and to your provider" : "") " stayed as steady as in the rest of the match."
+	} else if (s_srv < 70 && bf == 0) {
+		code = "server"
+		vtext = "Updates arrived unevenly while pings along the route stayed as steady as in the rest of the match: most likely the server."
 	} else if (s_srv < 70) {
 		if (s_route != "-" && farkind ~ /^server/) {
 			if (s_route < 70) { code = "route"; vtext = "The route to this server was unstable (ping to it showed jitter or loss)." }
@@ -1108,7 +1488,12 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	# with a rhythm or extras of its own that had to be allowed for, or nothing on the way answering probes.
 	conf = "high"; cwhy = ""
 	if (dsec < 300) { conf = "medium"; cwhy = "under five minutes were analysed" }
-	if (S_cad[kd] || S_extra[kd] > 0) { conf = "medium"; cwhy = cwhy (cwhy == "" ? "" : "; ") "this server's stream has habits of its own that were allowed for" }
+	if (hab >= 0.01 || S_extra[kd] > 0) { conf = "medium"; cwhy = cwhy (cwhy == "" ? "" : "; ") "this server's stream has habits of its own that were allowed for" }
+	if (!grid) { conf = "medium"; cwhy = cwhy (cwhy == "" ? "" : "; ") "this server keeps no steady beat, so missing updates could not be counted" }
+	# a game's habits are learnt on its first matches: until three are on file, say so
+	kk = gamename(F_rport[f], ip); if (kk == "") kk = "port " (F_rport[f] + 0)
+	if (NGP > 0 && GN[kk] + 0 < 3) { if (conf == "high") conf = "medium"; cwhy = cwhy (cwhy == "" ? "" : "; ") "one of the first matches of this game recorded here" }
+	if (reliable) GN[kk]++
 	if (s_route_shown == "-" && s_line == "-") { conf = "medium"; cwhy = cwhy (cwhy == "" ? "" : "; ") "nothing on the way answered probes, so the blame cannot be split" }
 	if (dsec < 120) { conf = "low"; cwhy = "under two minutes were analysed" }
 	if (NGP > 0 && kindof(F_rport[f], ip) == "") { conf = "low"; cwhy = cwhy (cwhy == "" ? "" : "; ") "the port has no name, so this may not be a game" }
@@ -1131,21 +1516,23 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	rep = rep "Verdict  " vtext "\n\n"
 	rep = rep "SERVER RHYTHM   " s_srv "/100  " grade(s_srv) "\n"
 	rep = rep sprintf("  Update rate          %.1f per second\n", tick)
-	rep = rep sprintf("  Timing jitter        %.2f ms  (%.1f%% of one update)\n", djit, djrel)
+	if (grid) rep = rep sprintf("  Timing jitter        %.2f ms  (%.1f%% of one update)\n", djit, djrel)
+	else rep = rep "  Timing jitter        n/a  (it keeps no steady beat to be uneven against)\n"
 	rep = rep sprintf("  Late updates         %.2f%%\n", dlate)
 	rep = rep sprintf("  Arrived in clumps    %.2f%%  (held up on the way, then delivered together)\n", dclump)
-	rep = rep sprintf("  Missing updates      %.2f%%  (estimated from gaps: lost on the way or never sent)\n", dlost)
-	rep = rep sprintf("  Stutters over 50 ms  %d   (%d of them over 100 ms, worst gap %.0f ms)\n", dstut, dfrz, S_worst[kd] + 0)
+	if (grid) rep = rep sprintf("  Missing updates      %.2f%%  (estimated from gaps: lost on the way or never sent)\n", dlost)
+	else rep = rep "  Missing updates      n/a  (it keeps no steady beat to count them against)\n"
+	rep = rep sprintf("  Stutters over 50 ms  %d   (%d of them over 100 ms; waits that much past its usual. Longest interval %.0f ms)\n", dstut, dfrz, S_worst[kd] + 0)
 	rep = rep sprintf("  Rough stretches      %.0f%% of the match\n", dbad)
-	if (S_cad[kd]) rep = rep sprintf("  Its own rhythm       leaves %.0f%% of its slots empty, never two in a row: not counted as missing\n", 100 * C_2[kd] / (C_1[kd] + C_2[kd] + C_3[kd]))
-	rep = rep "ROUTE           " (s_route == "-" ? "n/a  (neither the server nor the hops before it answer probes)" : s_route "/100  " grade(s_route) (route_ign ? "  (not counted: game traffic itself arrived cleanly)" : "")) "\n"
+	if (hab >= 0.01) rep = rep sprintf("  Its own rhythm       leaves %.0f%% of its slots empty, never two together: not counted as missing\n", 100 * hab)
+	rep = rep "ROUTE           " (s_route == "-" ? "n/a  (neither the server nor the hops before it answer probes)" : s_route "/100  " grade(s_route) (route_ign == 1 ? "  (not counted: game traffic itself arrived cleanly)" : (route_ign == 2 ? "  (not counted: its pings were no worse when the game's updates stalled)" : ""))) "\n"
 	if (s_route != "-") {
 		rep = rep "  Probed               " (farkind == "server" ? "the server itself" : (farkind == "serverudp" ? "the server itself (by UDP probe; it ignores ping)" : "last hop that answers, " PS["far_ip"])) "\n"
 		if (farkind == "serverudp") rep = rep sprintf("  Ping                 %.1f ms typical, %.1f ms worst 5%%, jitter %.2f ms\n  Probes answered      %.0f%%  (servers ration these replies; this is not packet loss in your game)\n", PS["far_med"], PS["far_p95"], PS["far_jit"], 100 - PS["far_loss"])
 		else rep = rep sprintf("  Ping                 %.1f ms typical, %.1f ms worst 5%%, jitter %.2f ms, loss %.1f%%\n", PS["far_med"], PS["far_p95"], PS["far_jit"], PS["far_loss"])
 	}
 	if (PS["hops"] != "") rep = rep "  Hops                 " PS["hops"] "\n"
-	rep = rep "YOUR LINE       " (s_line == "-" ? "n/a  (first ISP hop does not answer ping)" : s_line "/100  " grade(s_line) (line_ign ? "  (not counted: game traffic itself arrived cleanly)" : "")) "\n"
+	rep = rep "YOUR LINE       " (s_line == "-" ? "n/a  (first ISP hop does not answer ping)" : s_line "/100  " grade(s_line) (line_ign == 1 ? "  (not counted: game traffic itself arrived cleanly)" : (line_ign == 2 ? "  (not counted: its pings were no worse when the game's updates stalled)" : ""))) "\n"
 	if (s_line != "-") rep = rep sprintf("  First ISP hop        %s: %.1f ms typical, jitter %.2f ms, loss %.1f%%\n", PS["near_ip"], PS["near_med"], PS["near_jit"], PS["near_loss"])
 	if (wan_avg != "-") rep = rep sprintf("  Other traffic        average %.1f Mbit/s down, peak %.1f down / %.1f up\n", wan_avg, F_wpk[f], F_wupk[f])
 	rep = rep "YOUR PC         " (s_pc == "-" ? "n/a" : s_pc "/100  " grade(s_pc) (PCSCORE == 0 ? "  (not counted: PC_SCORE=0)" : "")) "\n"
@@ -1170,7 +1557,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	rep = rep "====================================================\n"
 	# --- history line (tab separated, 48 columns)
 	out = int(F_first[f]) "\t" int(dur) "\t" dsec "\t" F_lip[f] "\t" ip "\t" F_rport[f] "\t" num(clean(PS["cc"])) "\t" num(clean(PS["city"])) "\t" num(clean(PS["org"])) "\t" num(clean(PS["asn"]))
-	out = out "\t" r1(tick) "\t" r2(djit) "\t" r2(dlate) "\t" r2(dlost) "\t" r2(dclump) "\t" dfrz "\t" r1(dbad)
+	out = out "\t" r1(tick) "\t" (grid ? r2(djit) : "-") "\t" r2(dlate) "\t" (grid ? r2(dlost) : "-") "\t" r2(dclump) "\t" dfrz "\t" r1(dbad)
 	out = out "\t" (uhz == "-" ? "-" : r1(uhz)) "\t" (ujit == "-" ? "-" : r2(ujit)) "\t" uhitch
 	out = out "\t" farkind "\t" num(PS["far_med"]) "\t" num(PS["far_jit"]) "\t" num(PS["far_loss"])
 	out = out "\t" num(PS["near_med"]) "\t" num(PS["near_jit"]) "\t" num(PS["near_loss"])
@@ -1192,7 +1579,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 		dj = "{\"id\":" int(F_first[f]) ",\"start\":" int(F_first[f]) ",\"dur\":" int(dur) ",\"analysed\":" dsec
 		dj = dj ",\"device\":" js(F_lip[f]) ",\"ip\":" js(ip) ",\"port\":" (F_rport[f] + 0) ",\"lport\":" (F_lport[f] + 0) ",\"label\":" js(gamename(F_rport[f], ip))
 		dj = dj ",\"cc\":" js(PS["cc"]) ",\"city\":" js(PS["city"]) ",\"country\":" js(PS["country"]) ",\"org\":" js(PS["org"]) ",\"asn\":" js(PS["asn"])
-		dj = dj ",\"tick\":" jn2(tick) ",\"nom\":" jn2(dnom) ",\"jit\":" jn2(djit) ",\"jitpct\":" jn2(djrel) ",\"late\":" jn2(dlate) ",\"clump\":" jn2(dclump) ",\"lost\":" jn2(dlost)
+		dj = dj ",\"tick\":" jn2(tick) ",\"nom\":" jn2(dnom) ",\"jit\":" (grid ? jn2(djit) : "null") ",\"jitpct\":" (grid ? jn2(djrel) : "null") ",\"late\":" jn2(dlate) ",\"clump\":" jn2(dclump) ",\"lost\":" (grid ? jn2(dlost) : "null") (grid ? "" : ",\"grid\":0")
 		dj = dj ",\"stut\":" dstut ",\"freeze\":" dfrz ",\"worst\":" int(S_worst[kd] + 0) ",\"rough\":" jn2(dbad)
 		dj = dj ",\"uprate\":" jn2(uhz) ",\"upnom\":" (uhz == "-" ? "null" : jn2(unom)) ",\"upjit\":" jn2(ujit) ",\"pauses\":" jn2(uhitch) ",\"stalls\":" jn2(ustall) ",\"upworst\":" int(S_worst[ku] + 0)
 		dj = dj ",\"farkind\":" js(farkind) ",\"farip\":" js(PS["far_ip"]) ",\"ping\":" jn2(PS["far_med"]) ",\"pingp95\":" jn2(PS["far_p95"]) ",\"pingjit\":" jn2(PS["far_jit"]) ",\"pingloss\":" jn2(PS["far_loss"])
@@ -1204,12 +1591,13 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 		dj = dj ",\"why\":{\"server\":" js(y_srv) ",\"route\":" js(y_route) ",\"line\":" js(y_line) ",\"pc\":" js(y_pc) "}"
 		PBL = -1; for (i = 0; i <= 40; i++) if ((S_pb[kd, i] + 0) > 0) PBL = i
 		if (S_extra[kd] + 0 > 0) dj = dj ",\"extra\":" (S_extra[kd] + 0)
+		if (BI[f, "far"] + BI[f, "near"] + BI[f, "lan"] > 0) dj = dj ",\"blame\":{\"far\":[" (BI[f, "far"] + 0) "," (BIB[f, "far"] + 0) "," (BO[f, "far"] + 0) "," (BOB[f, "far"] + 0) "],\"near\":[" (BI[f, "near"] + 0) "," (BIB[f, "near"] + 0) "," (BO[f, "near"] + 0) "," (BOB[f, "near"] + 0) "],\"lan\":[" (BI[f, "lan"] + 0) "," (BIB[f, "lan"] + 0) "," (BO[f, "lan"] + 0) "," (BOB[f, "lan"] + 0) "]}"
 		if (PBL >= 0) { dj = dj ",\"pb\":{\"h\":["; for (i = 0; i <= PBL; i++) dj = dj (i ? "," : "") (S_pb[kd, i] + 0); dj = dj "]}" }
 		if (PBJ != "") dj = dj ",\"pbuf\":" PBJ
 		if (F_moved[f] > 0) dj = dj ",\"moved\":" (F_moved[f] + 0)
 		if (F_tailcut[f] > 0) dj = dj ",\"tailcut\":" (F_tailcut[f] + 0)
 		if (F_gpause[f] > 0) dj = dj ",\"gpause\":" (F_gpause[f] + 0)
-		if (S_cad[kd]) dj = dj ",\"cadence\":" r2(100 * C_2[kd] / (C_1[kd] + C_2[kd] + C_3[kd]))
+		if (hab >= 0.01) dj = dj ",\"cadence\":" r2(100 * hab)
 		if (QM != "") dj = dj ",\"qm\":" QM
 		if (PS["outside"] != "") dj = dj ",\"outside\":" js(PS["outside"])
 		if (HOPJ != "") dj = dj ",\"hopstats\":" HOPJ
@@ -1230,6 +1618,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 		print dj > df; close(df)
 	}
 
+	if (REPLAY && BI[f, "far"] + BI[f, "near"] + BI[f, "lan"] > 0) print "BLAME far " bf " " (BIB[f, "far"] + 0) "/" (BI[f, "far"] + 0) " against " (BOB[f, "far"] + 0) "/" (BO[f, "far"] + 0) ", near " bn " " (BIB[f, "near"] + 0) "/" (BI[f, "near"] + 0) " against " (BOB[f, "near"] + 0) "/" (BO[f, "near"] + 0)
 	if (REPLAY) printf "%s", rep
 	else {
 		printf "%s", rep > (RUN "/last.txt"); close(RUN "/last.txt")
@@ -1257,6 +1646,7 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 
 function jnum(x) { return (x == "-" || x == "") ? "null" : r2(x) }
 function jn2(x) { return (x == "-" || x == "") ? "null" : r2(x) }
+function tnum(x) { return (x == "-" || x == "") ? "n/a" : r2(x) }
 function js(x) { return "\"" clean(x) "\"" }
 
 function write_status(now,    f, kd, ku, first, n, i, j, s, txt, sf, tf, g, line, ga, loc, cand, ip, start, cnt, pf, pv) {
@@ -1281,6 +1671,10 @@ function write_status(now,    f, kd, ku, first, n, i, j, s, txt, sf, tf, g, line
 		if ((getline pv < pf) > 0) F_near[f] = pv
 		close(pf)
 		if (F_near[f] != "" && F_near[f] != "x") F_navg[f] = (F_navg[f] > 0) ? F_navg[f] * 0.97 + F_near[f] * 0.03 : F_near[f] + 0
+		pf = RUN "/probe." F_sid[f] "/lan.last"; pv = ""
+		if ((getline pv < pf) > 0) F_lanp[f] = pv
+		close(pf)
+		ping_in(f, "far", now, F_ping[f]); ping_in(f, "near", now, F_near[f]); ping_in(f, "lan", now, F_lanp[f])
 		i = (F_tpn[f] % TL); F_tpn[f]++
 		TP[f, i] = (F_ping[f] == "" || F_ping[f] == "x") ? -1 : F_ping[f] + 0
 		TN[f, i] = (F_near[f] == "" || F_near[f] == "x") ? -1 : F_near[f] + 0
@@ -1293,7 +1687,7 @@ function write_status(now,    f, kd, ku, first, n, i, j, s, txt, sf, tf, g, line
 		s = s ",\"loc\":\"" loc "\",\"org\":\"" clean(ga[7]) "\""
 		s = s ",\"tick\":" jnum(L_rate[kd]) ",\"jit\":" jnum(L_jit[kd]) ",\"late\":" jnum(L_late[kd]) ",\"lost\":" jnum(L_lost[kd])
 		s = s ",\"uprate\":" jnum(L_rate[ku]) ",\"upjit\":" jnum(L_jit[ku])
-		s = s ",\"s_lost\":" (S_ticks[kd] > 0 ? r2(100 * S_lost[kd] / (S_ticks[kd] + S_lost[kd])) : "null")
+		s = s ",\"s_lost\":" ((S_ticks[kd] > 0 && isgrid(kd)) ? r2(100 * missing(kd) / (S_ticks[kd] + missing(kd))) : "null")
 		s = s ",\"s_frz\":" (S_frz[kd] + 0) ",\"s_hitch\":" (S_frz[ku] + 0)
 		s = s ",\"rep\":" (((ip in REP_n) && REP_n[ip] > 0) ? int(REP_sum[ip] / REP_n[ip]) : "null") ",\"repn\":" ((ip in REP_n) ? REP_n[ip] : 0)
 		n = F_tln[f] + 0; cnt = (n < TL) ? n : TL; start = (n < TL) ? 0 : n % TL
@@ -1310,8 +1704,8 @@ function write_status(now,    f, kd, ku, first, n, i, j, s, txt, sf, tf, g, line
 		s = s "]}"
 		txt = txt sprintf("LIVE  %s:%s  %s  %s\n", ip, F_rport[f], loc, clean(ga[7]))
 		txt = txt sprintf("  in match %s   device %s   ping %s ms\n", fmtdur(now - F_first[f]), F_lip[f], ((F_ping[f] == "" || F_ping[f] == "x") ? "n/a" : F_ping[f]))
-		txt = txt sprintf("  server: %s updates/s, jitter %s ms, late %s%%, missing %s%%, freezes %d\n", jnum(L_rate[kd]), jnum(L_jit[kd]), jnum(L_late[kd]), jnum(L_lost[kd]), S_frz[kd] + 0)
-		txt = txt sprintf("  your PC: %s sends/s, jitter %s ms, hitches %d\n", jnum(L_rate[ku]), jnum(L_jit[ku]), S_frz[ku] + 0)
+		txt = txt sprintf("  server: %s updates/s, jitter %s ms, late %s%%, missing %s%%, freezes %d\n", tnum(L_rate[kd]), tnum(L_jit[kd]), tnum(L_late[kd]), tnum(L_lost[kd]), S_frz[kd] + 0)
+		txt = txt sprintf("  your PC: %s sends/s, jitter %s ms, hitches %d\n", tnum(L_rate[ku]), tnum(L_jit[ku]), S_frz[ku] + 0)
 		if ((ip in REP_n) && REP_n[ip] > 0) txt = txt sprintf("  seen before: rated %d/100 over %d match(es)\n", REP_sum[ip] / REP_n[ip], REP_n[ip])
 	}
 	# when a game last measured its ping to many servers at once: what it chooses its servers from (0.47.6)

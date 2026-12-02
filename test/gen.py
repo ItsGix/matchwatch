@@ -114,6 +114,22 @@ elif sc=="gamepause":
         fz += [(t0+i*0.19,0.15) for i in range(10)] + [(t0+1.9,1.5)] + [(t0+3.4+i*0.19,0.15) for i in range(8)]
         st += [(t0+1.9,1.5)]
     stream(out,False,21,600,jit=0.001,per_tick=2,freezes=fz); stream(out,True,60,600,stalls=st)
+elif sc in ("habitpause","habitlobby"):
+    # A server with a habit of leaving slots empty (65 a second, one in ten empty, never two together), and
+    # something that takes windows back or starts the count again. Nothing is missing in either.
+    #   habitpause  the game pauses five times in ten minutes: the windows taken back take their evidence too
+    #   habitlobby  after two and a half minutes the server changes to a plain 20 a second: what was habit
+    #               before the change stays habit
+    dur=600 if sc=="habitpause" else 152.5
+    gp=[100,220,340,460,560] if sc=="habitpause" else []
+    t=0.0; last=-9; i=0
+    while t<dur:
+        if any(a<=t<a+1.5 for a in gp): pass
+        elif i-last>=3 and random.random()<0.125: last=i
+        else: out.append(line(T0+t+abs(random.gauss(0,0.0004)),SRV,30120,PC,3074,random.randint(80,250)))
+        i+=1; t+=1/65.0
+    if sc=="habitlobby": stream(out,False,20,150,start=152.5,jit=0.0005)
+    stream(out,True,60,600 if sc=="habitpause" else 302,stalls=[(a,1.5) for a in gp])
 elif sc=="pcfreeze":
     # the PC really stops sending for a second while the server carries on: that is the PC, and must still count
     stream(out,False,21,300,jit=0.001,per_tick=2); stream(out,True,60,300,stalls=[(100,1.0),(200,1.2)])
@@ -148,6 +164,23 @@ elif sc in ("tick64","tick128","tick128lost"):
     # packet's gap is nearly two beats; and 2% really lost at 128 a second must still read as 2%.
     hz=64 if sc=="tick64" else 128
     stream(out,False,hz,300,jit=0.0004,loss=0.02 if sc=="tick128lost" else 0.0); stream(out,True,hz,300)
+elif sc in ("blameline","blameserver","blameroute"):
+    # Whose fault, by when. The same stream each time: a server sending 21 updates a second whose updates
+    # stall for 150 ms every twenty seconds. What differs is the pings (PING lines, as the service would read
+    # them, written two and a half seconds ahead as the engine runs that far behind):
+    #   blameline    pings to the provider's first hop and to the server are 60 ms slow in those seconds
+    #                (run with sum_blameclean: by their sums both look perfect) -> the line
+    #   blameserver  both stay steady, but the first hop ignores one ping in twelve all match long
+    #                (sum_blamelazy: by its sums the line looks bad) -> the server, the line not counted
+    #   blameroute   only pings to the server are slow in those seconds (sum_blameclean) -> the route
+    stalls=[20+i*20 for i in range(11)]
+    stream(out,False,21,240,jit=0.001,per_tick=2,freezes=[(a,0.15) for a in stalls]); stream(out,True,60,240)
+    for T in range(1,240):
+        hit=any(0<=T-a<=2 for a in stalls)
+        near="%.1f"%(3.9+random.random()*0.4+(60 if (hit and sc=="blameline") else 0))
+        if sc=="blameserver" and random.random()<0.085: near="x"
+        far="%.1f"%(7.4+random.random()*0.6+(60 if (hit and sc!="blameserver") else 0))
+        out.append((T0+T-2.5,"PING near %d %s"%(T0+T,near))); out.append((T0+T-2.5,"PING far %d %s"%(T0+T,far)))
 elif sc=="short":
     stream(out,False,60,22); stream(out,True,60,22)
 out.sort()

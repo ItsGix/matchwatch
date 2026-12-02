@@ -1,0 +1,8 @@
+BLAME far 1 11/11 against 44/211, near 1 11/11 against 44/211
+END 1794320008 203.0.113.128 overall=65 rating=62 code=line
+ROUTE           100/100  Excellent
+SERVER RHYTHM   58/100  Fair
+START 1794320008 192.168.1.50 -> 203.0.113.128:30120
+Verdict  Your own line. In 11 of the 11 seconds the game's updates stalled, pings to your provider's first hop were slow or lost as well. The server can't be judged fairly from this match.
+YOUR LINE       65/100  Fair
+YOUR PC         100/100  Excellent

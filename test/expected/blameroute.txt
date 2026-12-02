@@ -1,0 +1,8 @@
+BLAME far 1 11/11 against 44/211, near -1 0/11 against 0/211
+END 1794320008 203.0.113.128 overall=64 rating=59 code=route
+ROUTE           65/100  Fair
+SERVER RHYTHM   58/100  Fair
+START 1794320008 192.168.1.50 -> 203.0.113.128:30120
+Verdict  The route to this server. In 11 of the 11 seconds its updates stalled, pings to it were slow or lost as well.
+YOUR LINE       100/100  Excellent
+YOUR PC         100/100  Excellent

@@ -9,8 +9,9 @@
 The engine prints a report per match; only the lines that state a conclusion are compared (START, END, MOVED,
 TAIL, EARLY, FILTER, SWEEP and the score lines), so wording can change without every expectation changing.
 It runs on BusyBox awk when there is one (that is what a router has), else gawk, else awk; set AWK to choose.
-Also checked: the shell files parse, the dashboard parses, the ping buffer's program passes its own test and
-is the one shipped, and dist/ is what build.py makes from the tree.
+Also checked: the bench (test/bench.py: invented servers of many shapes on lines of many kinds, with the truth
+known for each), that the shell files parse, the dashboard parses, the ping buffer's program passes its own
+test and is the one shipped, and dist/ is what build.py makes from the tree.
 """
 import hashlib, os, re, shutil, subprocess, sys, tempfile
 
@@ -22,13 +23,16 @@ SCENARIOS = {
     "good": [], "badserver": [], "clump": [], "badpc": [], "frag": [], "lobby": [], "noise": [], "fps": [],
     "handshake": [], "short": [], "move": [], "extras": [], "extraslost": [], "faster": [], "peers": [],
     "twomatches": [], "lobbyrough": [], "ending": [], "gamepause": [], "pcfreeze": [], "cadence": [],
-    "cadencelost": [], "windingdown": [], "tick64": [], "tick128": [], "tick128lost": [],
+    "cadencelost": [], "windingdown": [], "tick64": [], "tick128": [], "tick128lost": [], "habitpause": [], "habitlobby": [],
     "sweep": GAMES + ["-v", "GEOF=test/geo_sweep.tsv"],
     "bursts": GAMES,
+    "blameline": ["-v", "PROBESUM=test/sum_blameclean.txt"],
+    "blameserver": ["-v", "PROBESUM=test/sum_blamelazy.txt"],
+    "blameroute": ["-v", "PROBESUM=test/sum_blameclean.txt"],
     "stuck": GAMES + ["-v", "FCH=1"],
     "unstuck": GAMES + ["-v", "FCH=1"],
 }
-KEEP = re.compile(r"^(START|END|MOVED|TAIL|EARLY|FILTER|SWEEP|SERVER RHYTHM|ROUTE|YOUR LINE|YOUR PC) ")
+KEEP = re.compile(r"^(START|END|MOVED|TAIL|EARLY|FILTER|SWEEP|BLAME|Verdict|SERVER RHYTHM|ROUTE|YOUR LINE|YOUR PC) ")
 
 def find_awk():
     if os.environ.get("AWK"): return os.environ["AWK"].split()
@@ -90,6 +94,9 @@ def main():
     if shutil.which("node"):
         js = "luci-app-matchwatch/htdocs/luci-static/resources/matchwatch/dashboard.js"
         r = run(["node", "-e", "new Function(require('fs').readFileSync(process.argv[1],'utf8'))", js]); check("dashboard parses", r.returncode == 0, r.stderr[-300:])
+    # servers of many shapes on lines of many kinds, each with the truth known (test/bench.py says what is promised)
+    r = run([sys.executable, "test/bench.py", "--check"], env=dict(os.environ, AWK=" ".join(awk)))
+    check("bench: every promise kept", r.returncode == 0, " | ".join(l for l in r.stdout.split("\n") if l.startswith("FAIL"))[-900:])
     r = run([sys.executable, "bpf/pb_test.py"]); check("ping buffer program test", r.returncode == 0, (r.stdout + r.stderr)[-300:])
     with tempfile.TemporaryDirectory() as tmp:
         o = os.path.join(tmp, "pb.oct"); r = run([sys.executable, "bpf/pb_prog.py", "--oct", o])

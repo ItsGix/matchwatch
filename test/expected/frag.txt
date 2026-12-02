@@ -1,6 +1,7 @@
-END 1794320008 203.0.113.128 overall=59 rating=54 code=server_or_route
+END 1794320008 203.0.113.128 overall=69 rating=65 code=server_or_route
 ROUTE           n/a  (neither the server nor the hops before it answer probes)
-SERVER RHYTHM   54/100  Fair
+SERVER RHYTHM   65/100  Fair
 START 1794320008 192.168.1.50 -> 203.0.113.128:30120
+Verdict  Updates arrived unevenly. Nothing along the path answers ping, so server and route can't be told apart.
 YOUR LINE       n/a  (first ISP hop does not answer ping)
 YOUR PC         100/100  Excellent

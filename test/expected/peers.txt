@@ -1,5 +1,5 @@
-END 1794320008 198.51.100.10 overall=90 rating=89 code=clean
-END 1794320288 198.51.100.17 overall=91 rating=90 code=short
+END 1794320008 198.51.100.10 overall=100 rating=100 code=clean
+END 1794320288 198.51.100.17 overall=100 rating=100 code=short
 MOVED 1794320008 to 198.51.100.11
 MOVED 1794320008 to 198.51.100.12
 MOVED 1794320008 to 198.51.100.13
@@ -8,10 +8,12 @@ MOVED 1794320008 to 198.51.100.15
 MOVED 1794320008 to 198.51.100.16
 ROUTE           n/a  (neither the server nor the hops before it answer probes)
 ROUTE           n/a  (neither the server nor the hops before it answer probes)
-SERVER RHYTHM   89/100  Excellent
-SERVER RHYTHM   90/100  Excellent
+SERVER RHYTHM   100/100  Excellent
+SERVER RHYTHM   100/100  Excellent
 START 1794320008 192.168.1.50 -> 198.51.100.10:51413
 START 1794320288 192.168.1.50 -> 198.51.100.17:51413
+Verdict  Clean match. Nothing on your side, the route or the server stood out.
+Verdict  Under a minute of play was analysed, which is too little to judge fairly. The figures are for information only.
 YOUR LINE       n/a  (first ISP hop does not answer ping)
 YOUR LINE       n/a  (first ISP hop does not answer ping)
 YOUR PC         100/100  Excellent
