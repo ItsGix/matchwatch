@@ -99,6 +99,7 @@ def main():
     check("bench: every promise kept", r.returncode == 0, " | ".join(l for l in r.stdout.split("\n") if l.startswith("FAIL"))[-900:])
     # the script's own filter commands, against a stand-in firewall that remembers (test/filter_test.py)
     r = run([sys.executable, "test/filter_test.py"]); check("filter: a change taken in two steps", r.returncode == 0, " | ".join(l for l in (r.stdout + r.stderr).split("\n") if l.startswith("FAIL") or "Error" in l)[-900:])
+    r = run([sys.executable, "test/probe_test.py"]); check("probe target and removing a match", r.returncode == 0, " | ".join(l for l in (r.stdout + r.stderr).split("\n") if l.startswith("FAIL") or "Error" in l)[-900:])
     r = run([sys.executable, "bpf/pb_test.py"]); check("ping buffer program test", r.returncode == 0, (r.stdout + r.stderr)[-300:])
     with tempfile.TemporaryDirectory() as tmp:
         o = os.path.join(tmp, "pb.oct"); r = run([sys.executable, "bpf/pb_prog.py", "--oct", o])

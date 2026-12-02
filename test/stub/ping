@@ -1,5 +1,6 @@
 #!/bin/sh
 for a; do h=$a; done
+case " $MW_PING_DEAD " in *" $h "*) exit 1 ;; esac
 case "$h" in
  203.0.113.128) exit 1 ;;
  192.168.*) echo "64 bytes from $h: seq=0 ttl=64 time=0.11 ms"; exit 0 ;;

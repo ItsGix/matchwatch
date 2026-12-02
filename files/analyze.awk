@@ -1542,7 +1542,9 @@ function session_end(f, sec,    kd, ku, dur, dsec, usec, tick, dnom, djit, djrel
 	# with a rhythm or extras of its own that had to be allowed for, or nothing on the way answering probes.
 	conf = "high"; cwhy = ""
 	if (dsec < 300) { conf = "medium"; cwhy = "under five minutes were analysed" }
-	if (hab >= 0.01 || S_extra[kd] > 0) { conf = "medium"; cwhy = cwhy (cwhy == "" ? "" : "; ") "this server's stream has habits of its own that were allowed for" }
+	# extras hide what goes missing only while they last: a few in a long match (Call of Duty has some in
+	# every one) take nothing from the whole; from three in a hundred updates they do (0.51.1)
+	if (hab >= 0.01 || S_extra[kd] > 0.03 * tick * dsec) { conf = "medium"; cwhy = cwhy (cwhy == "" ? "" : "; ") "this server's stream has habits of its own that were allowed for" }
 	if (!grid) { conf = "medium"; cwhy = cwhy (cwhy == "" ? "" : "; ") "this server keeps no steady beat, so missing updates could not be counted" }
 	# a game's habits are learnt on its first matches: until three are on file, say so
 	kk = gamename(F_rport[f], ip); if (kk == "") kk = "port " (F_rport[f] + 0)

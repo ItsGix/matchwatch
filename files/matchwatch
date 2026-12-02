@@ -7,7 +7,7 @@
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.51.0"
+VERSION="0.51.1"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -387,7 +387,7 @@ net_sum() { # the match is over: the six busiest devices, each as a row of Mbit 
 }
 
 cmd_probe_start() {
-	local sid="$1" rip="$2" lip="$3" near last hops reached
+	local sid="$1" rip="$2" lip="$3" near last hops reached h i
 	is_ipv4 "$rip" || return 1
 	PD="$RUN/probe.$sid"; mkdir -p "$PD"
 	# a stream on a port nobody has named may well not be a game: the engine asks for the limits itself
@@ -431,6 +431,19 @@ cmd_probe_start() {
 			echo serverudp > "$PD/far.kind"
 			start_ping far "$rip" "$reached"
 		elif [ "$last" != "-" ]; then
+			# A stop that answers a trace may still ignore pings (0.51.1: three matches in sixty had no route
+			# score for it, with a stop just before answering every ping). hop_loop is already pinging every
+			# stop, a round taking about five seconds: take the furthest one past the provider's first that
+			# has answered it, and only fall back to the trace's last when none has after two rounds.
+			h=""; i=0
+			while [ "$i" -lt 2 ] && [ -z "$h" ]; do
+				sleep 6 2>/dev/null
+				[ -d "$PD" ] && [ ! -e "$PD/stop" ] || return 0
+				h="$(awk -v near="$near" '$2 == near { nn = $1 + 0 } $3 != "x" { ok[$1 + 0] = $2 }
+					END { for (k in ok) if (k + 0 > nn + 0 && k + 0 > b + 0 && ok[k] != near) b = k; if (b != "") print ok[b] }' "$PD/hops.ping" 2>/dev/null)"
+				i=$((i + 1))
+			done
+			[ -n "$h" ] && last="$h"
 			kill "$(cat "$PD/far.pid" 2>/dev/null)" 2>/dev/null
 			rm -f "$PD/far.ping"
 			echo hop > "$PD/far.kind"; echo "$last" > "$PD/far.ip"
@@ -551,7 +564,10 @@ cmd_after() { # note overall
 		if [ -s "$DATA/stay" ]; then stay_apply >/dev/null; else stay_off; cmd_notify "Stay mode is off: every place in the pool had gone bad."; fi
 	fi
 	export_json
-	[ "$(cnt "$DATA/sessions.tsv")" -gt 5200 ] && tail -n 5000 "$DATA/sessions.tsv" > "$DATA/sessions.tsv.trim.$$" && mv -f "$DATA/sessions.tsv.trim.$$" "$DATA/sessions.tsv"
+	if [ "$(cnt "$DATA/sessions.tsv")" -gt 5200 ]; then
+		hist_hold
+		if head -n "$HN" "$HHOLD" | tail -n 5000 > "$DATA/sessions.tsv.trim.$$"; then hist_swap "$DATA/sessions.tsv.trim.$$"; else rm -f "$HHOLD" "$DATA/sessions.tsv.trim.$$"; fi
+	fi
 	logger -t matchwatch "$1" 2>/dev/null
 	if [ "$NOTIFY_EVERY_MATCH" = 1 ] || [ "${2:-100}" -lt "$WARN_SCORE" ]; then [ -n "$NTFY_URL" ] && fetch "$NTFY_URL" "Match ended: $(echo "$1" | sed 's/^Match on [^:]*: //; s/^\([0-9]*\/100 [A-Za-z]*\)\..*/\1/')." >/dev/null; fi
 	# NTP set the clock during that match (cmd_ntp): start the engine afresh now that it is over
@@ -1531,6 +1547,20 @@ cmd_unblock_dc() { # number
 # shown and mentioned by the lobby alert, and never block anything by themselves.
 SHARE_ALL="games regions places ratings settings favourites gameservers"
 cnt() { [ -f "$1" ] || { echo 0; return; }; awk '!/^#/ && NF { n++ } END { print n + 0 }' "$1"; }
+# The engine adds a line to the history whenever a match ends, and may do so while the history is being
+# rewritten (a match removed, the file trimmed). hist_hold keeps hold of the file itself under a second name
+# and notes how many lines it has; the rewrite works from those lines; hist_swap puts the new file in place
+# and carries over whatever was added to the old one meanwhile. Without it that match was lost (0.51.1).
+hist_hold() { # -> HHOLD, HN
+	HHOLD="$DATA/sessions.tsv.hold.$$"; rm -f "$HHOLD"
+	ln "$DATA/sessions.tsv" "$HHOLD" 2>/dev/null || cp -p "$DATA/sessions.tsv" "$HHOLD"
+	HN="$(awk 'END { print NR + 0 }' "$HHOLD")"
+}
+hist_swap() { # new-file
+	mv -f "$1" "$DATA/sessions.tsv"
+	tail -n +$((HN + 1)) "$HHOLD" >> "$DATA/sessions.tsv" 2>/dev/null
+	rm -f "$HHOLD"
+}
 joined() { awk '{ s = s (NR > 1 ? ", " : "") $0 } END { printf "%s", s }'; }
 share_sections() { # "all", nothing, names, or digits (1 games 2 regions 3 places 4 ratings 5 settings 6 favourites 7 favplaces 8 allservers 9 gameservers) -> names
 	local s="$*" out="" c
@@ -2337,17 +2367,18 @@ cmd_forget() { # match <start time> | server <ip> | dc <number>
 			done ;;
 		*) die "usage: matchwatch forget match <start time> | server <ip> | dc <number>" ;;
 	esac
-	awk -F'\t' -v K="$kind" -v A="$arg" -v P=" $pfx " -v KEEP="$DATA/sessions.tsv.forget.$$" -v GONE="$RUN/forget.$$" '
+	hist_hold
+	head -n "$HN" "$HHOLD" | awk -F'\t' -v K="$kind" -v A="$arg" -v P=" $pfx " -v KEEP="$DATA/sessions.tsv.forget.$$" -v GONE="$RUN/forget.$$" '
 		BEGIN { printf "" > KEEP; printf "" > GONE }
 		{
 			split($5, o, "."); hit = (K == "match") ? ($1 == A) : (K == "server") ? ($5 == A) : (index(P, " " o[1] "." o[2] "." o[3] ".0/24 ") > 0)
 			if (hit) print $1 > GONE; else print > KEEP
-		}' "$DATA/sessions.tsv"
+		}'
 	n="$(cnt "$RUN/forget.$$")"
-	if [ "$n" -lt 1 ]; then rm -f "$DATA/sessions.tsv.forget.$$" "$RUN/forget.$$"; die "there was nothing to remove"; fi
+	if [ "$n" -lt 1 ]; then rm -f "$DATA/sessions.tsv.forget.$$" "$RUN/forget.$$" "$HHOLD"; die "there was nothing to remove"; fi
 	while read -r id; do rm -f "$DATA/matches/$id.json"; done < "$RUN/forget.$$"
 	rm -f "$RUN/forget.$$"
-	mv -f "$DATA/sessions.tsv.forget.$$" "$DATA/sessions.tsv"
+	hist_swap "$DATA/sessions.tsv.forget.$$"
 	export_json
 	# the running engine still remembers the old ratings. Start it afresh, unless that would cut a match short
 	if [ -z "$CONF" ] && [ -x /etc/init.d/matchwatch ] && grep -q '"sessions":\[\]' "$RUN/www/status.json" 2>/dev/null; then ( sleep 1; /etc/init.d/matchwatch restart ) >/dev/null 2>&1 & fi
@@ -3794,6 +3825,7 @@ cmd_run() {
 	[ -s "$DATA/hold" ] && staying && ( sleep 6; pgrep -f analyze.awk >/dev/null 2>&1 && hold_apply >/dev/null 2>&1 ) &
 	# what is in force when this version first starts is what later changes are measured against
 	[ -e "$DATA/stay.applied" ] || [ -e "$DATA/pingrange.applied" ] || stage_mark
+	rm -f "$DATA"/sessions.tsv.hold.* "$DATA"/sessions.tsv.forget.* "$DATA"/sessions.tsv.trim.* 2>/dev/null
 	staying && ( sleep 3; stay_ranges >/dev/null 2>&1 ) &
 	web_setup; export_json
 	clock_wait
