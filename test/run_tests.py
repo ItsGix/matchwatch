@@ -23,7 +23,7 @@ SCENARIOS = {
     "good": [], "badserver": [], "clump": [], "badpc": [], "frag": [], "lobby": [], "noise": [], "fps": [],
     "handshake": [], "short": [], "move": [], "extras": [], "extraslost": [], "faster": [], "peers": [],
     "twomatches": [], "lobbyrough": [], "ending": [], "gamepause": [], "pcfreeze": [], "cadence": [],
-    "cadencelost": [], "windingdown": [], "tick64": [], "tick128": [], "tick128lost": [], "habitpause": [], "habitlobby": [], "playstop": [], "latefault": [],
+    "cadencelost": [], "windingdown": [], "tick64": [], "tick128": [], "tick128lost": [], "habitpause": [], "habitlobby": [], "playstop": [], "playstop2": [], "latefault": [],
     "sweep": GAMES + ["-v", "GEOF=test/geo_sweep.tsv"],
     "bursts": GAMES,
     "blameline": ["-v", "PROBESUM=test/sum_blameclean.txt"],

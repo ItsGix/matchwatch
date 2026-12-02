@@ -63,7 +63,7 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.50.1"
+VERSION="0.50.2"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -5498,38 +5498,44 @@ function pause_off(f,    n, b) {
 # send) and the server's by half, in the same second as a wait of 146 ms from the server and 124 from the
 # PC; eight seconds on the scene changes again with another wait; sixteen seconds after the whistle the
 # stream stops. A fault on the line does not change the size of what the PC sends: a player still playing
-# still sends inputs. So the mean size of the PC's packets is kept a window at a time (size_note), and when
-# the windows running up to the end of the stream are all under 0.85 of the match's usual size, for 5 to 90
-# seconds, play had stopped where they began, and the match is scored as it stood a window before that.
-# (0.85, because a quiet spell of play was seen to dip to 0.86, and after the whistle it is 0.80 and under.)
+# still sends inputs, and the server still has a world to describe. So the mean size of each side's packets
+# is kept a window at a time (size_note), and when the windows running up to the end of the stream all have
+# the PC's under 0.85 of the match's usual size or the server's under 0.70, for 5 to 90 seconds, play had
+# stopped where they began, and the match is scored as it stood a window before that. (0.85, because a quiet
+# spell of play was seen to dip to 0.86. The server's side is there because on another Rocket League
+# server the PC's packets after the whistle were 0.92 of usual, not 0.80, while the server's were half.)
 # Only a stretch that runs to the end counts: a replay or a death in the middle shrinks the packets too,
 # and what goes wrong in the middle of a match is still the match.
-function size_note(f,    ku, i, su) {
-	ku = f SUBSEP "U"
+function size_note(f,    ku, kd, i, su, sd) {
+	ku = f SUBSEP "U"; kd = f SUBSEP "D"
 	su = (WC[ku] >= 10) ? WB[ku] / WC[ku] : -1
-	WB[ku] = 0; WC[ku] = 0; WB[f SUBSEP "D"] = 0; WC[f SUBSEP "D"] = 0
+	sd = (WC[kd] >= 10) ? WB[kd] / WC[kd] : -1
+	WB[ku] = 0; WC[ku] = 0; WB[kd] = 0; WC[kd] = 0
 	if (!F_active[f]) return
-	i = (ZN[f]++) % SNK; ZU[f, i] = su; ZT[f, i] = cursec
-	if (su > 0 && ZLn[f] < 4000) ZL[f, ++ZLn[f]] = su
+	i = (ZN[f]++) % SNK; ZU[f, i] = su; ZD[f, i] = sd; ZT[f, i] = cursec
+	if (su > 0 && sd > 0 && ZLn[f] < 4000) { ZLn[f]++; ZL[f, ZLn[f]] = su; ZM[f, ZLn[f]] = sd }
 }
-function play_stopped(f,    n, i, j, v, typ, q, t1, A) {
+function size_usual(f, w,    n, i, j, v, A) {
 	n = ZLn[f] + 0
-	if (n < 12) return 0
-	for (i = 1; i <= n; i++) A[i] = ZL[f, i]
+	for (i = 1; i <= n; i++) A[i] = w ? ZM[f, i] : ZL[f, i]
 	for (i = 2; i <= n; i++) { v = A[i]; for (j = i - 1; j >= 1 && A[j] > v; j--) A[j + 1] = A[j]; A[j + 1] = v }
-	typ = A[int((n + 1) / 2)]
+	return A[int((n + 1) / 2)]
+}
+function play_stopped(f,    j, u, d, tu, td, q, t1) {
+	if (ZLn[f] + 0 < 12) return 0
+	tu = size_usual(f, 0); td = size_usual(f, 1)
 	q = 0; t1 = 0
 	for (j = ZN[f] - 1; j >= 0 && j > ZN[f] - 1 - SNK; j--) {
-		v = ZU[f, j % SNK]
-		if (v < 0) continue                      # too little sent to say: the stream stopping, or a thin window
-		if (v > 0.85 * typ) break
+		u = ZU[f, j % SNK]; d = ZD[f, j % SNK]
+		if (u < 0 || d < 0) continue             # too little sent to say: the stream stopping, or a thin window
+		if (u > 0.85 * tu && d > 0.70 * td) break
 		q++; t1 = ZT[f, j % SNK]
 	}
 	return (q >= 1 && q <= 18) ? t1 - 10 : 0
 }
 function size_wipe(f,    i) {
-	for (i = 0; i < SNK; i++) { delete ZU[f, i]; delete ZT[f, i] }
-	for (i = 1; i <= ZLn[f] + 0; i++) delete ZL[f, i]
+	for (i = 0; i < SNK; i++) { delete ZU[f, i]; delete ZD[f, i]; delete ZT[f, i] }
+	for (i = 1; i <= ZLn[f] + 0; i++) { delete ZL[f, i]; delete ZM[f, i] }
 	delete ZN[f]; delete ZLn[f]
 }
 function tail_off(f,    i, b, bt, d, k, di, cut, kd, ku, mv, bf, tf, tt, qc) {
@@ -6950,7 +6956,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.50.1", reloading = false;
+var BUILT = "0.50.2", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}

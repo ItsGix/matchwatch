@@ -130,16 +130,17 @@ elif sc in ("habitpause","habitlobby"):
         i+=1; t+=1/65.0
     if sc=="habitlobby": stream(out,False,20,150,start=152.5,jit=0.0005)
     stream(out,True,60,600 if sc=="habitpause" else 302,stalls=[(a,1.5) for a in gp])
-elif sc in ("playstop","latefault"):
+elif sc in ("playstop","playstop2","latefault"):
     # A clean five minutes at 60 a second each way, then the last twenty seconds: a server wait of 150 ms and
     # a PC pause of 130 ms, and the same again ten seconds on. What differs is the size of what the PC sends.
     #   playstop   it shrinks by a fifth at the first of them, as it does when a match is over and there are
     #              no more inputs to send (seen: Rocket League): play had stopped, and none of it is scored
+    #   playstop2  the PC's packets hardly change, but the server's halve (seen on another server)
     #   latefault  it stays as it was: the player was still playing, and every one of them counts
     for i in range(int(300*60)):
         t=i/60.0
         if not any(a<=t<a+0.15 for a in (280,290)): out.append(line(T0+t+abs(random.gauss(0,0.0003)),SRV,30120,PC,3074,random.randint(140,160) if (t<280 or sc=="latefault") else random.randint(70,80)))
-        if not any(a<=t<a+0.13 for a in (280.02,290.02)): out.append(line(T0+t+0.004,PC,3074,SRV,30120,random.randint(80,90) if (t<280 or sc=="latefault") else random.randint(66,70)))
+        if not any(a<=t<a+0.13 for a in (280.02,290.02)): out.append(line(T0+t+0.004,PC,3074,SRV,30120,random.randint(80,90) if (t<280 or sc=="latefault") else (random.randint(76,82) if sc=="playstop2" else random.randint(66,70))))
 elif sc=="pcfreeze":
     # the PC really stops sending for a second while the server carries on: that is the PC, and must still count
     stream(out,False,21,300,jit=0.001,per_tick=2); stream(out,True,60,300,stalls=[(100,1.0),(200,1.2)])
