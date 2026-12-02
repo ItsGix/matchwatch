@@ -63,7 +63,7 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.50.2"
+VERSION="0.51.0"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -100,6 +100,7 @@ LOBBY_MARGIN_MS=4
 STAY_STRICT=1
 STAY_KM=150
 STAY_RANGES=1
+STAY_STAGE=1
 UPDATE_CHECK=0
 MATCH_MODE=0
 NET_WATCH=1
@@ -137,6 +138,7 @@ elif [ -f /etc/config/matchwatch ] && [ -f /lib/functions.sh ]; then
 	config_get STAY_STRICT main stay_strict "$STAY_STRICT"
 	config_get STAY_KM main stay_km "$STAY_KM"
 	config_get STAY_RANGES main stay_ranges "$STAY_RANGES"
+	config_get STAY_STAGE main stay_stage "$STAY_STAGE"
 	config_get UPDATE_CHECK main update_check "$UPDATE_CHECK"
 	config_get MATCH_MODE main match_mode "$MATCH_MODE"
 	config_get MM_ON_DOWN main mm_on_down ""; config_get MM_ON_UP main mm_on_up ""; config_get MM_OFF_DOWN main mm_off_down ""; config_get MM_OFF_UP main mm_off_up ""; config_get MM_HOLD main mm_hold ""
@@ -555,6 +557,12 @@ cmd_notify() {
 	return 0
 }
 
+stage_json() { # null, or how a waiting change stands, for the page
+	local t h0
+	staging || { echo null; return; }
+	read -r t h0 < "$RUN/stage"
+	printf '{"since":%s,"ranges":%s,"blocks":%s,"ports":"%s"}' "$(mm_num "$t")" "$(mm_num "$(cat "$RUN/stage.count" 2>/dev/null)")" "$(cnt "$RUN/stage.blocks")" "$(match_ports | tr '\n' ' ' | sed 's/ $//')"
+}
 export_json() {
 	[ -d "$RUN/www" ] || return 0
 	touch "$DATA/sessions.tsv" "$DATA/blocklist"
@@ -566,7 +574,7 @@ export_json() {
 	awk -F'\t' -v now="$(date +%s)" 'BEGIN { printf "[" } $1 != "" { gsub(/["\\]/, " ", $4); printf "%s{\"ip\":\"%s\",\"days\":%s,\"reason\":\"%s\"}", (n++ ? "," : ""), $1, ($2 == 0 ? "null" : int(($2 - now + 86399) / 86400)), $4 } END { print "]" }' "$DATA/blocklist" > "$RUN/www/blocklist.json.tmp" && mv -f "$RUN/www/blocklist.json.tmp" "$RUN/www/blocklist.json"
 	pb_json
 	find_ifaces; qos_dev
-	printf '{"version":"%s","device":"%s","stay":"%s","autoblock":%s,"notify":%s,"pc_score":%s,"geo":%s,"block_days":%s,"stays":[%s],"web":%s,"qosmate":%s,"away":%s,"allowed":[%s],"pool":[%s],"latest":"%s","lan_if":"%s","wan_if":"%s","qos_if":"%s","port_warn":"%s","filt":%s,"ping":[%s],"clock":"%s"}\n' "$VERSION" "$DEVICE_IP" "$(stay_names | sed 's/["\\]/ /g')" "$( [ "$AUTOBLOCK" = 1 ] && echo true || echo false )" "$( [ -n "$NTFY_URL" ] && echo true || echo false )" "$( [ "$PC_SCORE" = 0 ] && echo false || echo true )" "$( [ "$GEO" = 1 ] && echo true || echo false )" "${BLOCK_DAYS:-14}" "$(awk -F'\t' 'NF >= 4 { gsub(/["\\]/, " ", $1); printf "%s\"%s\"", (n++ ? "," : ""), $1 }' "$DATA/stay" 2>/dev/null)" "$( [ "$WEB" = 1 ] && echo true || echo false )" "$( [ -x /etc/init.d/qosmate ] && echo true || echo false )" "$(cat "$RUN/away.count" 2>/dev/null | head -n 1 | grep '^[0-9][0-9]*$' || echo 0)" "$(awk '$1 ~ /^[0-9.]+$/ { printf "%s\"%s\"", (n++ ? "," : ""), $1 }' "$DATA/allow" 2>/dev/null)" "$(awk -F'\t' 'NF >= 4 { gsub(/["\\]/, " ", $1); c = ($5 != "" && $5 != "-"); printf "%s{\"n\":%d,\"name\":\"%s\",\"lat\":%s,\"lon\":%s,\"km\":%d,\"cc\":\"%s\"}", (n++ ? "," : ""), NR, $1, (c || $2 !~ /^-?[0-9.]+$/ ? "null" : $2), (c || $3 !~ /^-?[0-9.]+$/ ? "null" : $3), $4 + 0, (c ? $5 : "") }' "$DATA/stay" 2>/dev/null)" "$(update_shown)" "$(jesc "$LAN_IF")" "$(jesc "$WAN_IF")" "$( [ -x /etc/init.d/qosmate ] && jesc "$QWAN" )" "$(jesc "$(ports_check | awk -F'\t' '$1 == "WARN" { printf "%s%s", (n++ ? " " : ""), $2 }')")" "$(filt_at)" "$(ping_load; echo "$PLO,$PHI")" "$(clock_local)" > "$RUN/www/info.json"
+	printf '{"version":"%s","device":"%s","stay":"%s","autoblock":%s,"notify":%s,"pc_score":%s,"geo":%s,"block_days":%s,"stays":[%s],"web":%s,"qosmate":%s,"away":%s,"allowed":[%s],"pool":[%s],"latest":"%s","lan_if":"%s","wan_if":"%s","qos_if":"%s","port_warn":"%s","filt":%s,"ping":[%s],"clock":"%s","stage":%s}\n' "$VERSION" "$DEVICE_IP" "$(stay_names | sed 's/["\\]/ /g')" "$( [ "$AUTOBLOCK" = 1 ] && echo true || echo false )" "$( [ -n "$NTFY_URL" ] && echo true || echo false )" "$( [ "$PC_SCORE" = 0 ] && echo false || echo true )" "$( [ "$GEO" = 1 ] && echo true || echo false )" "${BLOCK_DAYS:-14}" "$(awk -F'\t' 'NF >= 4 { gsub(/["\\]/, " ", $1); printf "%s\"%s\"", (n++ ? "," : ""), $1 }' "$DATA/stay" 2>/dev/null)" "$( [ "$WEB" = 1 ] && echo true || echo false )" "$( [ -x /etc/init.d/qosmate ] && echo true || echo false )" "$(cat "$RUN/away.count" 2>/dev/null | head -n 1 | grep '^[0-9][0-9]*$' || echo 0)" "$(awk '$1 ~ /^[0-9.]+$/ { printf "%s\"%s\"", (n++ ? "," : ""), $1 }' "$DATA/allow" 2>/dev/null)" "$(awk -F'\t' 'NF >= 4 { gsub(/["\\]/, " ", $1); c = ($5 != "" && $5 != "-"); printf "%s{\"n\":%d,\"name\":\"%s\",\"lat\":%s,\"lon\":%s,\"km\":%d,\"cc\":\"%s\"}", (n++ ? "," : ""), NR, $1, (c || $2 !~ /^-?[0-9.]+$/ ? "null" : $2), (c || $3 !~ /^-?[0-9.]+$/ ? "null" : $3), $4 + 0, (c ? $5 : "") }' "$DATA/stay" 2>/dev/null)" "$(update_shown)" "$(jesc "$LAN_IF")" "$(jesc "$WAN_IF")" "$( [ -x /etc/init.d/qosmate ] && jesc "$QWAN" )" "$(jesc "$(ports_check | awk -F'\t' '$1 == "WARN" { printf "%s%s", (n++ ? " " : ""), $2 }')")" "$(filt_at)" "$(ping_load; echo "$PLO,$PHI")" "$(clock_local)" "$(stage_json)" > "$RUN/www/info.json"
 	regions_export
 	{ printf '['; [ -f "$DATA/favourites" ] && awk -F'\t' '$1 ~ /^[0-9.]+$/ { for (i = 2; i <= 5; i++) gsub(/["\\]/, " ", $i); printf "%s{\"ip\":\"%s\",\"game\":\"%s\",\"city\":\"%s\",\"cc\":\"%s\",\"org\":\"%s\"}", (n++ ? "," : ""), $1, $2, $3, $4, $5 }' "$DATA/favourites"; echo ']'; } > "$RUN/www/favourites.json.tmp" && mv -f "$RUN/www/favourites.json.tmp" "$RUN/www/favourites.json"
 	{ printf '['; [ -f "$DATA/games.local" ] && awk -F'|' '!/^#/ && NF >= 2 { for (i = 1; i <= 4; i++) gsub(/["\\]/, " ", $i); printf "%s{\"name\":\"%s\",\"ports\":\"%s\",\"kind\":\"%s\",\"hosts\":\"%s\"}", (n++ ? "," : ""), $1, $2, $3, $4 }' "$DATA/games.local"; echo ']'; } > "$RUN/www/mygames.json.tmp" && mv -f "$RUN/www/mygames.json.tmp" "$RUN/www/mygames.json"
@@ -617,6 +625,7 @@ nft_ready() {
 		echo "$t" | grep -q 'flags interval,timeout\|flags interval, timeout' || ok=0
 		echo "$t" | grep -q 'set away ' || ok=0
 		echo "$t" | grep -q 'set awayq ' || ok=0
+		echo "$t" | grep -q 'set awayp ' || ok=0
 		echo "$t" | grep -q 'set allowed' || ok=0
 		echo "$t" | grep -q 'set okay' || ok=0
 		if [ -n "$DEVICE_IP" ]; then echo "$t" | grep -q "ip saddr $DEVICE_IP udp dport @hold_ports" || ok=0; fi
@@ -630,19 +639,22 @@ nft_ready() {
 	# away: whole ranges outside the places being stayed on. Only the gaming device's UDP is refused, so
 	# web sites and other devices that happen to use the same hosting company are untouched.
 	{
-		printf 'table inet matchwatch {\n\tset blocked {\n\t\ttype ipv4_addr\n\t\tflags interval, timeout\n\t}\n\tset away {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset awayq {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset awayq_ports {\n\t\ttype inet_service\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset allowed {\n\t\ttype ipv4_addr\n\t}\n\tset hold_ports {\n\t\ttype inet_service\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset okay {\n\t\ttype ipv4_addr\n\t}\n'
+		printf 'table inet matchwatch {\n\tset blocked {\n\t\ttype ipv4_addr\n\t\tflags interval, timeout\n\t}\n\tset away {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset awayq {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset awayq_ports {\n\t\ttype inet_service\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset awayp {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset matchports {\n\t\ttype inet_service\n\t}\n\tset allowed {\n\t\ttype ipv4_addr\n\t}\n\tset hold_ports {\n\t\ttype inet_service\n\t\tflags interval\n\t\tauto-merge\n\t}\n\tset okay {\n\t\ttype ipv4_addr\n\t}\n'
 		# allowed comes first: a server the owner let through is never refused by the two sets below
 		printf '\tchain forward {\n\t\ttype filter hook forward priority -5; policy accept;\n\t\tip daddr @allowed accept\n\t\tip saddr @allowed accept\n\t\tip daddr @blocked counter drop\n\t\tip saddr @blocked counter drop\n'
 		[ -n "$DEVICE_IP" ] && printf '\t\tip saddr %s ip daddr @away meta l4proto udp counter drop\n\t\tip daddr %s ip saddr @away meta l4proto udp counter drop\n' "$DEVICE_IP" "$DEVICE_IP"
 		# awayq: hosts where a game only measures its ping (0.48.7). Refused on the game's own server ports and
 		# nothing else, so web sites and other services on the same host are left alone
 		[ -n "$DEVICE_IP" ] && printf '\t\tip saddr %s ip daddr @awayq udp dport @awayq_ports counter drop\n' "$DEVICE_IP"
+		# awayp: what a change newly turns away, until the game has measured again (0.51.0). Refused everywhere
+		# but on the ports matches are played on
+		[ -n "$DEVICE_IP" ] && printf '\t\tip saddr %s ip daddr @awayp udp dport != @matchports counter drop\n' "$DEVICE_IP"
 		# strict games: the device's packets to a held port go nowhere until the server has a verdict
 		[ -n "$DEVICE_IP" ] && printf '\t\tip saddr %s udp dport @hold_ports ip daddr != @okay counter drop\n' "$DEVICE_IP"
 		printf '\t}\n}\n'
 	} | nft -f - || return 1
 	[ "$NFT_FILLING" = 1 ] || { NFT_FILLING=1; fill_blocklist; NFT_FILLING=0; }
-	allow_fill
+	allow_fill; mports_fill
 	[ "$HOLD_FILLING" = 1 ] || { HOLD_FILLING=1; MW_NOWAIT=1 hold_apply; HOLD_FILLING=0; }
 	staying && [ "$RANGES_RUNNING" != 1 ] && ( stay_ranges >/dev/null 2>&1 & )
 	return 0
@@ -742,7 +754,7 @@ jesc() { printf '%s' "$1" | tr -d '\n\r\t' | sed 's/["\\]/ /g'; }
 cmd_lobby() { # server-ip port device-ip [first|tell]
 	local ip="$1" port="$2" g cc country city lat lon isp org asn key r i s="" ping="" k v mode="$4"
 	local srv_n=0 srv_rating="" dc_name="" dc_ping="" best_key="" best_name="" best_ping="" verdict=good msg loc blocked=false
-	local where short want=0 now last
+	local where short want=0 now last stg=0
 	is_ipv4 "$ip" || return 1
 	mkdir -p "$RUN/www"
 	# a game server is being reached for: have QoSmate's limits on before the match itself starts
@@ -751,6 +763,12 @@ cmd_lobby() { # server-ip port device-ip [first|tell]
 		[ "$mode" = tell ] && return 0
 		printf '{"ts":%s,"ip":"%s","port":%s,"loc":"","org":"","ping":null,"verdict":"good","blocked":true,"msg":"A server in a region you are not letting in. Its whole range is turned away, so the game should move on quickly."}\n' "$(date +%s)" "$ip" "${port:-0}" > "$RUN/www/lobby.json.$$" && mv -f "$RUN/www/lobby.json.$$" "$RUN/www/lobby.json"
 		return 0
+	fi
+	# A change is waiting for the game to measure again, and this server is among what it newly turns away:
+	# refused where the game measures (the rule has done that already), let through where it plays
+	if staging && ! is_allowed "$ip" && in_awayp "$ip"; then
+		is_mport "$port" || return 0
+		stg=1
 	fi
 	# turned away a moment ago by the first step: that has been said
 	[ "$mode" = tell ] && nft get element inet matchwatch blocked "{ $ip }" >/dev/null 2>&1 && return 0
@@ -761,8 +779,14 @@ EOF
 	key="$asn|$city|$cc"
 	# Staying somewhere? Decide first. Every second spent measuring is a second the game spends joining
 	# this server, and turning it away late throws the player out of a lobby they had already reached.
-	if [ "$mode" != tell ] && staying && [ "$STAY_STRICT" = 1 ] && [ -n "$lat" ] && [ -n "$lon" ] && [ -n "$cc" ] && ! is_allowed "$ip"; then
-		if outside_pool "$lat" "$lon" "$cc" "$ip"; then MW_QUIET=1 cmd_block "${ip%.*}.0/24" 0 stay && blocked=true; fi
+	if [ "$stg" != 1 ] && [ "$mode" != tell ] && staying && [ "$STAY_STRICT" = 1 ] && [ -n "$lat" ] && [ -n "$lon" ] && [ -n "$cc" ] && ! is_allowed "$ip"; then
+		if outside_pool "$lat" "$lon" "$cc" "$ip"; then
+			if staging && ! prev_outside "$lat" "$lon" "$cc" "$ip"; then
+				# newly turned away, and the game has not measured since
+				if is_mport "$port"; then stg=1
+				else nft add element inet matchwatch awayp "{ ${ip%.*}.0/24 }" 2>/dev/null; echo "${ip%.*}.0/24" >> "$RUN/stage.blocks"; return 0; fi
+			else MW_QUIET=1 cmd_block "${ip%.*}.0/24" 0 stay && blocked=true; fi
+		fi
 	fi
 	# let in by the first step: the second step, or the note of a ping sweep, records and tells
 	[ "$mode" = first ] && [ "$blocked" != true ] && return 0
@@ -815,6 +839,7 @@ EOF
 		msg="$msg Turned away, because $(out_words). The game should search again."
 		short="Turned away a server in $where."
 	fi
+	[ "$stg" = 1 ] && msg="$msg Outside what you now let in, and let through for now: the game has not measured its ping since you changed that."
 	printf '{"ts":%s,"ip":"%s","port":%s,"loc":"%s","org":"%s","ping":%s,"verdict":"%s","blocked":%s,"msg":"%s"}\n' \
 		"$(date +%s)" "$ip" "${port:-0}" "$(jesc "$loc")" "$(jesc "$org")" "${ping:-null}" "$verdict" "$blocked" "$(jesc "$msg")" > "$RUN/www/lobby.json.$$" && mv -f "$RUN/www/lobby.json.$$" "$RUN/www/lobby.json"
 	logger -t matchwatch "$msg" 2>/dev/null
@@ -848,6 +873,7 @@ EOF
 	done < "$f"
 	rm -f "$f"
 	logger -t matchwatch "${name:-A game} measured its ping to $n servers at once. That is the game choosing where to look, not a match, so nothing is announced." 2>/dev/null
+	staging && { sleep 12; stage_check; }
 	return 0
 }
 
@@ -975,7 +1001,111 @@ ranges_outside() { # addresses of matches in progress -> the ranges that lie out
 			print $1 "\t" $5
 		}' "$DATA/stay" "$DATA/cities.cache" "$DATA/ranges.cache"
 }
-away_flush() { nft flush set inet matchwatch away 2>/dev/null; nft flush set inet matchwatch awayq 2>/dev/null; nft flush set inet matchwatch awayq_ports 2>/dev/null; }
+# ---- a change to what is let in, taken in two steps (0.51.0)
+# A game chooses where to play from pings it measured earlier: Call of Duty when it starts, and about
+# every twenty minutes while it is open (its publisher's own paper says so, and the router has watched it).
+# It asks for matches near the best data centre it measured, and does not widen away from one that has
+# stopped answering. So a filter changed while the game is open used to leave it asking for servers that
+# were now refused, until it was restarted. Its matches and its measurements are on different ports
+# though: of 131 matches on file 124 were on one port, and the measurements are spread over the rest of the
+# game's range. So what a change newly turns away is first refused only where the game measures, and still
+# let through on the ports its matches are played on (awayp, matchports). The game goes on finding matches
+# where it did. When it next measures, the places newly turned away do not answer, it chooses elsewhere, and
+# the rest is refused then (stage_done): when the rule has turned away ten packets, which is a measurement,
+# or after twenty-five minutes, or at the owner's word. What a change lets in is let in at once. What was
+# fully in force before the change is kept in stay.applied and pingrange.applied, and the old filter is
+# asked its questions through a folder that looks like the data folder as it was (stage_view).
+match_ports() { # the server ports matches are played on: any that has carried five of them
+	awk -F'\t' '$3 + 0 >= 120 && $6 ~ /^[0-9]+$/ { n[$6]++ } END { for (p in n) if (n[p] >= 5) print p }' "$DATA/sessions.tsv" 2>/dev/null | sort -n | head -n 20
+}
+mports_fill() {
+	local p
+	nft flush set inet matchwatch matchports 2>/dev/null
+	for p in $(match_ports); do nft add element inet matchwatch matchports "{ $p }" 2>/dev/null; done
+}
+is_mport() { case "$1" in ""|*[!0-9]*) return 1 ;; esac; match_ports | grep -qx "$1"; }
+in_awayp() { nft get element inet matchwatch awayp "{ $1 }" >/dev/null 2>&1; }
+staging() { [ -f "$RUN/stage" ]; }
+filt_same() { # is what is set what was last put fully in force?
+	local f
+	for f in stay pingrange; do
+		[ "$( [ -s "$DATA/$f" ] && cat "$DATA/$f" )" = "$( [ -s "$DATA/$f.applied" ] && cat "$DATA/$f.applied" )" ] || return 1
+	done
+	return 0
+}
+stage_mark() { # what is set now is what is in force
+	local f
+	for f in stay pingrange; do
+		if [ -s "$DATA/$f" ]; then cat "$DATA/$f" > "$DATA/$f.applied"; else : > "$DATA/$f.applied"; fi
+	done
+}
+stage_clear() { rm -rf "$RUN/stage" "$RUN/stage.d" "$RUN/stage.blocks" "$RUN/stage.count"; }
+stage_view() {
+	local d="$RUN/stage.d" f
+	rm -rf "$d"; mkdir -p "$d"
+	for f in stay pingrange; do [ -s "$DATA/$f.applied" ] && cat "$DATA/$f.applied" > "$d/$f"; done
+	for f in regions.tsv cities.cache ranges.cache sessions.tsv geo.cache games.local; do
+		[ -e "$DATA/$f" ] && { ln -s "$DATA/$f" "$d/$f" 2>/dev/null || cp -f "$DATA/$f" "$d/$f"; }
+	done
+}
+prev_outside() { # lat lon cc ip : was this server turned away before the change as well?
+	[ -d "$RUN/stage.d" ] || return 1
+	( DATA="$RUN/stage.d"; staying && outside_pool "$1" "$2" "$3" "$4" )
+}
+stage_hits() { nft list chain inet matchwatch forward 2>/dev/null | awk '/@awayp/ { for (i = 1; i < NF; i++) if ($i == "packets") { print $(i + 1) + 0; f = 1; exit } } END { if (!f) print 0 }'; }
+stage_sync() { # whenever what is turned away is worked out: begin a stage, keep one going, or note that there is none
+	[ -e "$DATA/stay.applied" ] || [ -e "$DATA/pingrange.applied" ] || { stage_mark; return 0; }
+	if [ "$STAY_STAGE" != 1 ] || [ -z "$DEVICE_IP" ] || ! staying || filt_same; then stage_mark; stage_clear; return 0; fi
+	stage_view
+	staging && return 0
+	mkdir -p "$RUN"
+	echo "$(date +%s) $(stage_hits)" > "$RUN/stage"
+	logger -t matchwatch "What you let in has changed. What it newly turns away is refused where a game measures its ping at once, and where it plays once the game has measured again (when it starts, or within about twenty minutes), so a game that is open goes on finding matches meanwhile. To have it all at once: matchwatch stage now" 2>/dev/null
+}
+stage_done() { # why : the whole of the change takes effect
+	local p
+	staging || return 0
+	stage_mark
+	if [ -s "$RUN/stage.blocks" ]; then
+		sort -u "$RUN/stage.blocks" > "$RUN/stage.blocks.$$"
+		while read -r p; do
+			is_target "$p" || continue
+			grep -q "^$p$TAB" "$DATA/blocklist" 2>/dev/null || MW_QUIET=1 cmd_block "$p" 0 stay
+		done < "$RUN/stage.blocks.$$"
+		rm -f "$RUN/stage.blocks.$$"
+	fi
+	stage_clear
+	logger -t matchwatch "The change to what you let in is in full effect now: $1." 2>/dev/null
+	staying && stay_apply >/dev/null
+	return 0
+}
+stage_check() { # once a minute, and after a game measures: has it measured since the change?
+	local t h0 now h
+	staging || return 0
+	read -r t h0 < "$RUN/stage"
+	t="$(mm_num "$t")"; h0="$(mm_num "$h0")"; now="$(date +%s)"; h="$(mm_num "$(stage_hits)")"
+	[ "$h" -lt "$h0" ] && h0=0                 # the table was rebuilt: its count began again
+	if [ $((h - h0)) -ge 10 ] && [ $((now - t)) -ge 15 ]; then stage_done "the game has measured its ping again"; return 0; fi
+	[ $((now - t)) -ge 1500 ] && stage_done "twenty-five minutes have passed"
+	return 0
+}
+cmd_stage() { # (nothing) = where a change stands | now = put all of it in force
+	local t h0
+	case "$1" in
+		now)
+			if staging; then stage_done "at your word"; echo "All of it is in force now. A game that is open may go on asking for servers that are now turned away until it measures again: restart it if a search hangs."
+			else echo "Nothing is waiting: what you let in is fully in force."; fi ;;
+		*)
+			if staging; then
+				read -r t h0 < "$RUN/stage"
+				echo "A change is waiting for the game to measure its ping again ($(( ($(date +%s) - $(mm_num "$t")) / 60 )) minute(s) so far, 25 at most)."
+				echo "Refused only where a game measures, for now: $(mm_num "$(cat "$RUN/stage.count" 2>/dev/null)") whole range(s) and $(cnt "$RUN/stage.blocks") address block(s). Still let through on the port(s) matches are played on: $(match_ports | tr '\n' ' ')"
+				echo "To have all of it at once: matchwatch stage now"
+			else echo "Nothing is waiting: what you let in is fully in force."; fi ;;
+	esac
+}
+
+away_flush() { nft flush set inet matchwatch away 2>/dev/null; nft flush set inet matchwatch awayq 2>/dev/null; nft flush set inet matchwatch awayq_ports 2>/dev/null; nft flush set inet matchwatch awayp 2>/dev/null; }
 stay_ranges() { # fill, or empty, the set of whole ranges. The first run looks cities up, so it is always started in the background
 	local live n=0 f="$RUN/away.$$"
 	RANGES_RUNNING=1
@@ -988,8 +1118,9 @@ stay_ranges() { # fill, or empty, the set of whole ranges. The first run looks c
 	return $n
 }
 stay_ranges_run() {
-	local live n=0 f="$RUN/away.$$" refuse=1
+	local live n=0 np=0 nq=0 f="$RUN/away.$$" refuse=1
 	nft_ready || return 1
+	stage_sync
 	if ! staying; then
 		away_flush; rm -f "$RUN/away.count" "$RUN/www/coverage.json" "$RUN/coverage.sug"; export_json; return 0
 	fi
@@ -1000,22 +1131,34 @@ stay_ranges_run() {
 	if [ "$refuse" = 1 ]; then
 		live="$(grep -o '"ip":"[0-9.]*"' "$RUN/www/status.json" 2>/dev/null | sed 's/"ip":"//; s/"//' | tr '\n' ' ')"
 		ranges_outside "$live" > "$f.all"
-		awk -F'\t' '$2 == "" { print $1 }' "$f.all" > "$f.list"
+		# while a change waits for the game to measure: what the old filter turned away as well is refused
+		# outright, and what is newly turned away only where the game measures
+		: > "$f.old"; : > "$f.list"; : > "$f.pend"
+		if staging; then ( DATA="$RUN/stage.d"; staying && ranges_outside "$live" ) 2>/dev/null | cut -f1 > "$f.old"; fi
+		awk -F'\t' -v OLD="$f.old" -v ST="$(staging && echo 1 || echo 0)" -v L="$f.list" -v P="$f.pend" 'BEGIN { while ((getline l < OLD) > 0) O[l] = 1 } $2 != "" { next } { if (ST == 1 && !($1 in O)) print $1 > P; else print $1 > L }' "$f.all"
+		[ -s "$RUN/stage.blocks" ] && staging && sort -u "$RUN/stage.blocks" >> "$f.pend"
 		awk -F'\t' '$2 != "" { print $1 }' "$f.all" > "$f.q"
 		awk -F'\t' '$2 != "" && !s[$2]++ { print $2 }' "$f.all" > "$f.qp"
-		n="$(cnt "$f.list")"; nq="$(cnt "$f.q")"
+		n="$(cnt "$f.list")"; nq="$(cnt "$f.q")"; np="$(cnt "$f.pend")"
+		mports_fill
 		{
-			echo "flush set inet matchwatch away"; echo "flush set inet matchwatch awayq"; echo "flush set inet matchwatch awayq_ports"
+			echo "flush set inet matchwatch away"; echo "flush set inet matchwatch awayq"; echo "flush set inet matchwatch awayq_ports"; echo "flush set inet matchwatch awayp"
 			if [ "$n" -gt 0 ]; then printf 'add element inet matchwatch away { '; tr '\n' ',' < "$f.list" | sed 's/,$//'; echo ' }'; fi
+			if [ "$np" -gt 0 ]; then printf 'add element inet matchwatch awayp { '; tr '\n' ',' < "$f.pend" | sed 's/,$//'; echo ' }'; fi
 			if [ "$nq" -gt 0 ]; then
 				printf 'add element inet matchwatch awayq { '; tr '\n' ',' < "$f.q" | sed 's/,$//'; echo ' }'
 				printf 'add element inet matchwatch awayq_ports { '; tr '\n' ',' < "$f.qp" | sed 's/,$//'; echo ' }'
 			fi
 		} > "$f"
-		nft -f "$f" 2>/dev/null || { n=0; nq=0; }
-		rm -f "$f" "$f.list" "$f.all" "$f.q" "$f.qp"
+		nft -f "$f" 2>/dev/null || { n=0; nq=0; np=0; }
+		rm -f "$f" "$f.list" "$f.all" "$f.q" "$f.qp" "$f.old" "$f.pend"
 		echo "$n" > "$RUN/away.count"
-		logger -t matchwatch "Turning away $n whole address range(s) outside what you let in, for the gaming device's game traffic$( [ "$nq" -gt 0 ] && echo ", and $nq more on the game's own ports only, where it measures its ping" )" 2>/dev/null
+		logger -t matchwatch "Turning away $n whole address range(s) outside what you let in, for the gaming device's game traffic$( [ "$nq" -gt 0 ] && echo ", and $nq more on the game's own ports only, where it measures its ping" )$( [ "$np" -gt 0 ] && echo ". $np newly turned away are refused only where the game measures, until it has measured again" )" 2>/dev/null
+		if staging; then
+			echo "$np" > "$RUN/stage.count"
+			# nothing newly turned away: there is nothing to wait for
+			[ "$np" = 0 ] && { stage_mark; stage_clear; }
+		fi
 	else
 		away_flush; rm -f "$RUN/away.count"
 	fi
@@ -1126,6 +1269,7 @@ stay_off() {
 	awk -F'\t' '$4 == "stay" { print $1 }' "$DATA/blocklist" | while read -r ip; do nft delete element inet matchwatch blocked "{ $ip }" 2>/dev/null; done
 	awk -F'\t' '$4 != "stay"' "$DATA/blocklist" > "$DATA/blocklist.tmp" && mv -f "$DATA/blocklist.tmp" "$DATA/blocklist"
 	rm -f "$DATA/stay"
+	stage_mark; stage_clear
 	hold_apply
 	away_flush; rm -f "$RUN/away.count" "$RUN/www/coverage.json" "$RUN/coverage.sug"
 	export_json
@@ -1236,7 +1380,7 @@ cmd_pingrange() { # <lowest ms> <highest ms> | off | (nothing = status)
 			echo "$(($1 + 0)) $(($2 + 0))" > "$DATA/pingrange"
 			ping_load
 			logger -t matchwatch "ping range set: only servers with a ping of $(ping_words) are let in" 2>/dev/null
-			echo "Letting in servers with a ping of $(ping_words)$( [ -s "$DATA/stay" ] && echo ", inside the places you stay on" ). A game that chose its servers before this change may go on trying them: if a search hangs, restart the game. The Live page says when it sees that happening."
+			echo "Letting in servers with a ping of $(ping_words)$( [ -s "$DATA/stay" ] && echo ", inside the places you stay on" ). What this newly turns away is refused where a game measures its ping at once, and where it plays once the game has measured again (when it starts, or within about twenty minutes), so a game that is open goes on finding matches meanwhile. To have all of it at once: matchwatch stage now"
 			if [ ! -s "$DATA/regions.tsv" ]; then
 				( cmd_regions measure >/dev/null 2>&1 & )
 				echo "The ping to each datacentre has not been measured yet. That is being done now, and the range takes effect in about half a minute."
@@ -1293,9 +1437,14 @@ add_places() { # comma separated list -> appended to the pool (skipping ones alr
 	done
 }
 stay_apply() { # make the blocks match the pool. Prints how many address blocks are now turned away
-	local ip p g cc lat lon live n=0
+	local ip p g cc lat lon live n=0 oldout=""
 	touch "$DATA/blocklist" "$DATA/geo.cache"
 	mkdir -p "$RUN"; ping_sig > "$RUN/ping.sig" 2>/dev/null
+	stage_sync
+	# what was put off is worked out afresh each time: the pool may have changed again since
+	rm -f "$RUN/stage.blocks"
+	# while a change waits: the blocks the old filter would have made as well. The others are put off
+	if staging; then oldout=" $( ( DATA="$RUN/stage.d"; staying && awk -v MODE=area_others $(stay_vars) -f "$LIB/report.awk" "$DATA/sessions.tsv" ) 2>/dev/null | tr '\n' ' ') "; fi
 	live="$(grep -o '"ip":"[0-9.]*"' "$RUN/www/status.json" 2>/dev/null | sed 's/"ip":"\([0-9]*\.[0-9]*\.[0-9]*\)\..*/ \1.0\/24 /' | tr -d '\n')"
 	rm -f "$RUN/stay.spared"
 	# Blocks already made for staying: keep each one that is still outside the pool. Many were made as the
@@ -1316,6 +1465,7 @@ stay_apply() { # make the blocks match the pool. Prints how many address blocks 
 		# the match being played right now is never cut off: its server is dealt with once the match has ended
 		case "$live" in *" $p "*) echo "$p" > "$RUN/stay.spared"; continue ;; esac
 		grep -q "^$p$TAB" "$DATA/blocklist" && continue
+		if staging; then case "$oldout" in *" $p "*) ;; *) echo "$p" >> "$RUN/stage.blocks"; continue ;; esac; fi
 		MW_QUIET=1 cmd_block "$p" 0 stay; n=$((n + 1))
 	done
 	( stay_ranges >/dev/null 2>&1 & )
@@ -1891,13 +2041,15 @@ cmd_hold_check() { # server-ip port : the engine saw the device reach for a serv
 	nft get element inet matchwatch blocked "{ $ip }" >/dev/null 2>&1 && return 0
 	is_allowed "$ip" && return 0
 	in_away "$ip" && return 0
+	if staging && in_awayp "$ip"; then is_mport "$port" && nft add element inet matchwatch okay "{ $ip }" 2>/dev/null; return 0; fi
 	g="$(geo_lookup "$ip")"
 	IFS="$TAB" read -r cc country city lat lon isp org asn <<EOF
 $g
 EOF
 	# anything that cannot be placed, and anything that is not a game server, goes through
 	if [ -n "$cc" ] && [ -n "$lat" ] && [ -n "$lon" ] && [ "$(label_kind "$port" "$isp $org $asn")" = game ] \
-		&& ! grep -q "\"ip\":\"${ip%.*}\\." "$RUN/www/status.json" 2>/dev/null && outside_pool "$lat" "$lon" "$cc" "$ip" measure; then
+		&& ! grep -q "\"ip\":\"${ip%.*}\\." "$RUN/www/status.json" 2>/dev/null && outside_pool "$lat" "$lon" "$cc" "$ip" measure \
+		&& ! { staging && is_mport "$port" && ! prev_outside "$lat" "$lon" "$cc" "$ip"; }; then
 		tried_note "$ip" "${port:-0}" "$cc" "$city" "$org" "$asn" "$lat" "$lon"
 		MW_QUIET=1 cmd_block "${ip%.*}.0/24" 0 stay
 		logger -t matchwatch "strict: held a new server in ${city:+$city, }$cc and turned it away before it could connect" 2>/dev/null
@@ -3277,6 +3429,7 @@ cmd_action() { # action [arg] [days] [place] [name] : prints the result; a non-z
 		# the ping range, as lowest/highest in ms
 		pingrange) set -- $(echo "$arg" | tr '/' ' '); [ $# = 2 ] || die "that is not a lowest and a highest ping"; cmd_pingrange "$1" "$2" ;;
 		pingoff) cmd_pingrange off ;;
+		stagenow) cmd_stage now ;;
 		svcstop) cmd_service stop ;;
 		svcstart) cmd_service start ;;
 		svcrestart) cmd_service restart ;;
@@ -3695,6 +3848,8 @@ cmd_run() {
 	# strict games are switched on a few seconds after the engine is listening, never before
 	rm -f "$RUN/hold.ports"; nft flush set inet matchwatch hold_ports 2>/dev/null
 	[ -s "$DATA/hold" ] && staying && ( sleep 6; pgrep -f analyze.awk >/dev/null 2>&1 && hold_apply >/dev/null 2>&1 ) &
+	# what is in force when this version first starts is what later changes are measured against
+	[ -e "$DATA/stay.applied" ] || [ -e "$DATA/pingrange.applied" ] || stage_mark
 	staying && ( sleep 3; stay_ranges >/dev/null 2>&1 ) &
 	web_setup; export_json
 	clock_wait
@@ -3726,7 +3881,7 @@ cmd_run() {
 	( sleep 20; regions_stale && cmd_regions measure >/dev/null 2>&1 ) &
 	# match mode: once a minute, see that the queues are still at the speeds they should be. A fresh
 	# process each time, so switching match mode on or off from the dashboard needs no restart of this one.
-	( sleep 90; while :; do "$SELF" _mmcheck >/dev/null 2>&1; "$SELF" _pbcheck >/dev/null 2>&1; sleep 60; done ) >/dev/null 2>&1 &
+	( sleep 90; while :; do "$SELF" _mmcheck >/dev/null 2>&1; "$SELF" _pbcheck >/dev/null 2>&1; "$SELF" _stagecheck >/dev/null 2>&1; sleep 60; done ) >/dev/null 2>&1 &
 	MPID=$!
 	# started before the internet port was up (a restart, a power cut with the modem still waking): keep
 	# looking, and tell the dashboard once it is there. The engine picks the port up from wan.if.
@@ -4201,6 +4356,8 @@ case "$1" in
 	matchgame) c="$2"; if [ $# -ge 2 ]; then shift 2; else shift; fi; cmd_matchgame "$c" "$*" ;;
 	_mmstop) [ "$MATCH_MODE" = 1 ] && mm_set own; rm -f "$RUN/mm.state" ;;
 	_mmcheck) mm_check ;;
+	_stagecheck) stage_check ;;
+	stage) cmd_stage "$2" ;;
 	_pb) shift; cmd_pb_on "$@" ;;
 	_pbstop) find_ifaces; pb_clear; pb_json ;;
 	_pbcheck) pb_check ;;
@@ -6821,7 +6978,7 @@ cat > "$R/usr/libexec/rpcd/luci.matchwatch.new" <<'MW_FILE_END_13'
 . /usr/share/libubox/jshn.sh
 
 READ="hello mark devices doctor qos log linetest trace shareexport updatecheck nat qosadvice report pbadvice lossadvice clock"
-WRITE="block unblock blockdc unblockdc stay stayoff stayadd stayrm staysuggest regions qosfix qosunfix setdevice setdeviceall testalert gamename gamedel clearhistory sharecheck shareimport shareundo shareforget shareforgetgs fav unfav forgetmatch forgetserver forgetdc update allow unallow staycircle stayset holdon holdoff matchmodeon matchmodeoff matchmodeset matchgame pingrange pingoff pbhold pbauto pboff pbinstall pbuninstall svcstop svcstart svcrestart natfix natunfix natfwd natunfwd clockfix clockundo"
+WRITE="block unblock blockdc unblockdc stay stayoff stayadd stayrm staysuggest regions qosfix qosunfix setdevice setdeviceall testalert gamename gamedel clearhistory sharecheck shareimport shareundo shareforget shareforgetgs fav unfav forgetmatch forgetserver forgetdc update allow unallow staycircle stayset holdon holdoff matchmodeon matchmodeoff matchmodeset matchgame pingrange pingoff stagenow pbhold pbauto pboff pbinstall pbuninstall svcstop svcstart svcrestart natfix natunfix natfwd natunfwd clockfix clockundo"
 
 reply() { # ok(0|1) text
 	json_init
@@ -6956,7 +7113,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.50.2", reloading = false;
+var BUILT = "0.51.0", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -7640,6 +7797,15 @@ function filterBanners() {
 	// Said only when it is seen (0.48.8), whatever the game: since the filter last changed, the engine has
 	// counted game servers the device reached for with no answer (refused) and none that answered. Call of
 	// Duty does this until it is restarted; whether others do is not known, so no rule says so.
+	// A change taken in two steps (0.51.0): what it newly turns away is refused where a game measures its
+	// ping, and still let through where it plays, until the game has measured again. Said while it waits.
+	var sg = i.stage;
+	if (sg) {
+		var mins = st.ts && sg.since ? Math.max(0, Math.round((st.ts - sg.since) / 60)) : 0;
+		out.push(h("div", { cls: "banner" }, h("p", null, h("b", "Your change is waiting for the game to measure its ping again. "),
+			"A game picks where to play from pings it measured earlier: when it starts, and about every twenty minutes while it is open. So what your change newly turns away is already refused where the game measures, and still let through where it plays" + (sg.ports ? " (port " + sg.ports.replace(/ /g, ", ") + ")" : "") + ", which keeps a game that is open finding matches. Until it has measured you may still be put on a server the old filter allowed. Applying it all now does not make the game measure: one that is open may then hang on servers that are turned away until it is restarted. " + (mins ? mins + " minute" + (mins === 1 ? "" : "s") + " so far; " : "") + "25 minutes at most."),
+			h("div", { cls: "row" }, act("Apply all of it now", "stagenow", null, { confirm: "Press again to apply it all" }))));
+	}
 	var k = st.stuck;
 	if (k && k.n >= 6 && st.ts && st.ts - k.last < 180) {
 		out.push(h("div", { cls: "banner far" }, h("p", null, h("b", (k.game || "The game") + " keeps trying servers your filter turns away. "), "Since you changed the filter it has tried " + k.n + " servers that are refused and none that is let in, so it is probably still using pings it measured before the change. Restart the game to make it measure again.")));

@@ -1,6 +1,6 @@
 # MatchWatch
 
-**Tells you why a match felt bad, from your OpenWrt router. v0.50.2 (pre-release)**
+**Tells you why a match felt bad, from your OpenWrt router. v0.51.0 (pre-release)**
 
 ![A match report: the verdict, four scores and the whole match on one chart](docs/match-report.png)
 
@@ -350,6 +350,15 @@ When you stay on places, MatchWatch also refuses every address range it knows to
 - To add a host that publishes such a list: `name|address` in `/etc/matchwatch/geofeeds.local`, then `matchwatch ranges refresh`.
 - "Turn whole regions away ahead of time" in Settings switches it off.
 
+### Changing what you let in while a game is open
+
+A game picks where to play from pings it measured earlier: Call of Duty when it starts, and about every twenty minutes while it is open. Change the filter in between and it would go on asking for servers that are now turned away, and the search would hang until you restarted it. So a change is taken in two steps:
+
+- **At once:** what the change newly turns away is refused where the game measures its ping, and still let through on the port its matches are played on (learnt from your own history: a port that has carried five of them). What the change lets in is let in.
+- **Once the game has measured again:** the rest is refused. MatchWatch knows it has measured because its measuring packets were turned away. It waits 25 minutes at most.
+
+Until then you may be put on a server the old filter allowed; the Live page and Where I play say so, with **Apply all of it now** (`matchwatch stage now`) for when you would sooner restart the game. `matchwatch stage` says where a change stands. For a game whose matches and measurements share ports, or with no history yet, a change is all at once, as before. To switch the two steps off: `uci set matchwatch.main.stay_stage=0`, `uci commit matchwatch`.
+
 ### Regions and where each game plays
 
 - **Every region.** The ping from your router to about thirty datacentre regions, graded A+ to F, with your matches there. It pings Vultr's public test servers, every six hours and on "Measure now".
@@ -599,6 +608,7 @@ Everything is also available over SSH:
 | `matchwatch strict` / `strict on <game>` / `strict off <game>` | Hold every new server of a game until it has been placed |
 | `matchwatch places` | The areas you can stay on |
 | `matchwatch ranges [refresh]` | The hosting companies' address lists used to turn whole regions away |
+| `matchwatch stage` / `stage now` | Where a change to what you let in stands; put all of it in force at once |
 | `matchwatch regions [measure]` | Ping every region, nearest first |
 | `matchwatch game name <port or lo-hi> <name> [hosts] [voice]` / `game remove` | Name a game by port, or take a name away |
 | `matchwatch matchgame <start> [name]` | Say which game a match was |

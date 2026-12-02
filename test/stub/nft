@@ -1,2 +1,3 @@
 #!/bin/sh
-echo "NFT $*" >> "$MW_RUN/../nft.log"; [ "$1" = list ] && exit 1; cat >/dev/null 2>&1 </dev/null; exit 0
+# the stand-in that remembers (nft.py), run with whatever python the test names
+exec "${MW_PY:-python3}" "$(dirname "$0")/nft.py" "$@"

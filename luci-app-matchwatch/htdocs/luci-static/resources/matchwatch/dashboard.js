@@ -28,7 +28,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.50.2", reloading = false;
+var BUILT = "0.51.0", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -712,6 +712,15 @@ function filterBanners() {
 	// Said only when it is seen (0.48.8), whatever the game: since the filter last changed, the engine has
 	// counted game servers the device reached for with no answer (refused) and none that answered. Call of
 	// Duty does this until it is restarted; whether others do is not known, so no rule says so.
+	// A change taken in two steps (0.51.0): what it newly turns away is refused where a game measures its
+	// ping, and still let through where it plays, until the game has measured again. Said while it waits.
+	var sg = i.stage;
+	if (sg) {
+		var mins = st.ts && sg.since ? Math.max(0, Math.round((st.ts - sg.since) / 60)) : 0;
+		out.push(h("div", { cls: "banner" }, h("p", null, h("b", "Your change is waiting for the game to measure its ping again. "),
+			"A game picks where to play from pings it measured earlier: when it starts, and about every twenty minutes while it is open. So what your change newly turns away is already refused where the game measures, and still let through where it plays" + (sg.ports ? " (port " + sg.ports.replace(/ /g, ", ") + ")" : "") + ", which keeps a game that is open finding matches. Until it has measured you may still be put on a server the old filter allowed. Applying it all now does not make the game measure: one that is open may then hang on servers that are turned away until it is restarted. " + (mins ? mins + " minute" + (mins === 1 ? "" : "s") + " so far; " : "") + "25 minutes at most."),
+			h("div", { cls: "row" }, act("Apply all of it now", "stagenow", null, { confirm: "Press again to apply it all" }))));
+	}
 	var k = st.stuck;
 	if (k && k.n >= 6 && st.ts && st.ts - k.last < 180) {
 		out.push(h("div", { cls: "banner far" }, h("p", null, h("b", (k.game || "The game") + " keeps trying servers your filter turns away. "), "Since you changed the filter it has tried " + k.n + " servers that are refused and none that is let in, so it is probably still using pings it measured before the change. Restart the game to make it measure again.")));
