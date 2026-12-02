@@ -66,12 +66,13 @@ Street Fighter 6|30840-30859,30870-30879
 # ---- games on a wider range, or one shared with others
 # Valve's own games and every game using Steam's relay network arrive on the same ports.
 Steam games (Counter-Strike 2, Dota 2, Deadlock, TF2, Destiny 2)|27000-27200
-# unconfirmed: Epic does not publish Fortnite's server ports. A Rocket League match was seen on 9079 (the
-# owner's router, 1 December 2026), outside the 7000-9000 its publisher lists, and both are Epic's, on the same
-# host, so the port cannot say which: the page asks.
-Fortnite or Rocket League|9000-9100
+# unconfirmed: Epic does not publish Fortnite's server ports. Rocket League matches were seen on 9054, 9079,
+# 9098 and 9102 (the owner's router, 1 and 2 December 2026), outside the 7000-9000 its publisher lists, and
+# both are Epic's, on the same host, so the port cannot say which: the page asks. The last of those ports is
+# why this line now runs to 9200.
+Fortnite or Rocket League|9000-9200
 # these three share a range and cannot be told apart by port
-EA Sports FC, Smite or Paladins|9101-9999
+EA Sports FC, Smite or Paladins|9201-9999
 Apex Legends|37000-40000
 Rocket League|7000-9000
 # Call of Duty servers on a host not listed above

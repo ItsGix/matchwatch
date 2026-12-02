@@ -58,7 +58,7 @@ BEGIN {
 	if (PCSCORE == "") PCSCORE = 1
 	PCSCORE += 0
 	WIN += 0; MINDN += 0; MINUP += 0; AUTOBLOCK += 0; REPLAY += 0
-	QUALIFY = 8; ENDIDLE = 10; DROPIDLE = 30; TL = 120; MAXFLOWS = 200; RW = 7; SNV = 28
+	QUALIFY = 8; ENDIDLE = 10; DROPIDLE = 30; TL = 120; MAXFLOWS = 200; RW = 7; SNV = 28; SNK = 24
 	HIST = DATA "/sessions.tsv"
 	if (GEOF == "") GEOF = DATA "/geo.cache"
 	STAYF = DATA "/stay"; PINGF = DATA "/pingrange"; EARLYS = 30; LHOLD = 3; SWEEPN = 4; LQ_n = 0; SW_t = 0; NKN = 0
@@ -173,6 +173,7 @@ function packet(f, d, t, len,    k, gap, thr, n, avg) {
 	F_pk[f]++; F_last[f] = t
 	Q_cnt[k]++
 	S_bytes[k] += len; S_pk[k]++
+	WB[k] += len; WC[k]++
 	if (FCH > 0) filt_seen(f, d, k, t)
 	if (!F_lobby[f] && F_pk[f] >= 4 && F_pk[f] % 4 == 0) lobby_check(f)
 	if (F_pk[f] == 20 && !F_warned[f]) early_check(f)
@@ -552,7 +553,7 @@ function second_end(sec,    f, kd, ku, dn, up, i, nd, ne, v, ne2) {
 			if (kindof(F_rport[f], F_rip[f]) == "game") rough_early(f, kd)
 		}
 		F_wsec[f]++
-		if (F_wsec[f] >= WIN) { window_end(f, "D"); window_end(f, "U"); F_wsec[f] = 0; if (F_active[f]) { pause_off(f); snap(f) } }
+		if (F_wsec[f] >= WIN) { window_end(f, "D"); window_end(f, "U"); size_note(f); F_wsec[f] = 0; if (F_active[f]) { pause_off(f); snap(f) } }
 
 		if (F_active[f] && F_idle[f] >= ENDIDLE) END_list[++ne] = f
 		else if (!F_active[f] && F_idle[f] >= DROPIDLE) DROP_list[++nd] = f
@@ -605,7 +606,7 @@ function drop_flow(f,    d, k, i, di, stk) {
 	for (i = 0; i < TL; i++) delete TN[f, i]
 	stk = F_lip[f] ":" F_lport[f] ">" F_rport[f]
 	if ((stk in ST_f) && ST_f[stk] == f) { delete ST_f[stk]; delete ST_cur[stk]; delete ST_n[stk]; delete ST_c[stk]; delete ST_t[stk] }
-	delete F_moved[f]; delete F_pbn[f]; delete F_pbv[f]; delete F_pbc[f]; snap_wipe(f); blame_wipe(f); delete F_lanp[f]; delete W_dn[f]
+	delete F_moved[f]; delete F_pbn[f]; delete F_pbv[f]; delete F_pbc[f]; snap_wipe(f); blame_wipe(f); size_wipe(f); delete F_lanp[f]; delete W_dn[f]; delete WB[f SUBSEP "D"]; delete WC[f SUBSEP "D"]; delete WB[f SUBSEP "U"]; delete WC[f SUBSEP "U"]
 	delete F_seen[f]; delete F_lip[f]; delete F_lport[f]; delete F_rip[f]; delete F_rport[f]
 	delete F_first[f]; delete F_last[f]; delete F_pk[f]; delete F_good[f]; delete F_idle[f]
 	delete F_active[f]; delete F_wsec[f]; delete F_tln[f]; delete F_sid[f]; delete F_warned[f]
@@ -684,6 +685,7 @@ function ping_in(f, kind, tick, val,    v, a, t, bad) {
 	v = (val == "x") ? -1 : val + 0
 	a = PA[f, kind] + 0
 	t = (kind == "lan") ? 5 : ((kind == "near") ? 15 : 10)
+	if (v < 0 && a == 0) return             # it has never answered: silence from it says nothing
 	bad = (v < 0 || (a > 0 && v > a + ((0.5 * a > t) ? 0.5 * a : t)))
 	if (v >= 0) PA[f, kind] = (a > 0) ? a * 0.97 + v * 0.03 : v
 	PRT[f, kind, tick % 8] = tick; PRB[f, kind, tick % 8] = bad
@@ -1162,7 +1164,7 @@ function session_start(f, sec,    d, k, i, di) {
 	FT_n[f] = 0; FTP_n[f] = 0; F_ft0[f] = sec
 	F_sid[f] = sec "_" (++SIDN)
 	F_pbn[f] = 0; F_pbv[f] = ""; F_pbc[f] = 0; pb_read()
-	F_moved[f] = 0; snap_wipe(f); blame_wipe(f)
+	F_moved[f] = 0; snap_wipe(f); blame_wipe(f); size_wipe(f)
 	stk = F_lip[f] ":" F_lport[f] ">" F_rport[f]
 	if (!(stk in ST_f) || !(ST_f[stk] in F_seen) || !F_active[ST_f[stk]] || ST_f[stk] == f) { ST_f[stk] = f; ST_cur[stk] = F_rip[f]; ST_n[stk] = 0 }
 	F_unn[f] = (NGP > 0 && kindof(F_rport[f], F_rip[f]) == "") ? 1 : 0
@@ -1224,7 +1226,7 @@ function sset(k, j, v) {
 	else S_crowd[k] = v
 }
 function snap(f,    i, d, k, di, j) {
-	i = (SN_n[f]++) % 9; SN_t[f, i] = cursec
+	i = (SN_n[f]++) % SNK; SN_t[f, i] = cursec
 	for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; k = f SUBSEP d; for (j = 1; j <= SNV; j++) SN[f, i, d, j] = sget(k, j) }
 }
 function snap_load(f, b,    d, k, di, j) {
@@ -1242,10 +1244,10 @@ function snap_load(f, b,    d, k, di, j) {
 # pause in the game: it, the window before it and the one after are not scored, for either side.
 function pause_off(f,    n, b) {
 	n = SN_n[f] + 0
-	if (F_pskip[f] == 1) { F_pskip[f] = 0; if (n >= 1) snap_load(f, (n - 1) % 9); return }
+	if (F_pskip[f] == 1) { F_pskip[f] = 0; if (n >= 1) snap_load(f, (n - 1) % SNK); return }
 	if (!(GP[f, "D"] && GP[f, "U"])) return
 	F_gpause[f]++; F_pskip[f] = 1
-	if (n >= 2) snap_load(f, (n - 2) % 9)
+	if (n >= 2) snap_load(f, (n - 2) % SNK)
 	else if (n == 1) snap_load(f, 0)
 }
 # And an ending with no move (0.48.6): a Rocket League match, clean throughout, had its one "freeze" (167 ms)
@@ -1254,14 +1256,60 @@ function pause_off(f,    n, b) {
 # last seconds of a stream that then stops is the server winding the match down. So when anything was
 # counted against either side in the last ten seconds, the session is scored as it stood before them.
 # A match whose last ten seconds were clean, or no worse than the rest of it, is left exactly as it was.
-function tail_off(f,    i, b, bt, d, k, di, cut, kd, ku, mv, bf, tf, tt) {
+# And play that had already stopped (0.50.1). The first Rocket League matches on 0.50.0 felt fine and scored
+# 97, 91 and 94, every point lost in their closing seconds: a server freeze 39 seconds before the stream
+# stopped in one, the PC "pausing" for 624 ms 27 seconds before. A capture of the third showed what happens
+# there. At the final whistle the PC's packets shrink by a fifth (from 85 bytes to 68: no more inputs to
+# send) and the server's by half, in the same second as a wait of 146 ms from the server and 124 from the
+# PC; eight seconds on the scene changes again with another wait; sixteen seconds after the whistle the
+# stream stops. A fault on the line does not change the size of what the PC sends: a player still playing
+# still sends inputs. So the mean size of the PC's packets is kept a window at a time (size_note), and when
+# the windows running up to the end of the stream are all under 0.85 of the match's usual size, for 5 to 90
+# seconds, play had stopped where they began, and the match is scored as it stood a window before that.
+# (0.85, because a quiet spell of play was seen to dip to 0.86, and after the whistle it is 0.80 and under.)
+# Only a stretch that runs to the end counts: a replay or a death in the middle shrinks the packets too,
+# and what goes wrong in the middle of a match is still the match.
+function size_note(f,    ku, i, su) {
+	ku = f SUBSEP "U"
+	su = (WC[ku] >= 10) ? WB[ku] / WC[ku] : -1
+	WB[ku] = 0; WC[ku] = 0; WB[f SUBSEP "D"] = 0; WC[f SUBSEP "D"] = 0
+	if (!F_active[f]) return
+	i = (ZN[f]++) % SNK; ZU[f, i] = su; ZT[f, i] = cursec
+	if (su > 0 && ZLn[f] < 4000) ZL[f, ++ZLn[f]] = su
+}
+function play_stopped(f,    n, i, j, v, typ, q, t1, A) {
+	n = ZLn[f] + 0
+	if (n < 12) return 0
+	for (i = 1; i <= n; i++) A[i] = ZL[f, i]
+	for (i = 2; i <= n; i++) { v = A[i]; for (j = i - 1; j >= 1 && A[j] > v; j--) A[j + 1] = A[j]; A[j + 1] = v }
+	typ = A[int((n + 1) / 2)]
+	q = 0; t1 = 0
+	for (j = ZN[f] - 1; j >= 0 && j > ZN[f] - 1 - SNK; j--) {
+		v = ZU[f, j % SNK]
+		if (v < 0) continue                      # too little sent to say: the stream stopping, or a thin window
+		if (v > 0.85 * typ) break
+		q++; t1 = ZT[f, j % SNK]
+	}
+	return (q >= 1 && q <= 18) ? t1 - 10 : 0
+}
+function size_wipe(f,    i) {
+	for (i = 0; i < SNK; i++) { delete ZU[f, i]; delete ZT[f, i] }
+	for (i = 1; i <= ZLn[f] + 0; i++) delete ZL[f, i]
+	delete ZN[f]; delete ZLn[f]
+}
+function tail_off(f,    i, b, bt, d, k, di, cut, kd, ku, mv, bf, tf, tt, qc) {
 	F_tailcut[f] = 0
 	mv = (F_movet[f] > 0 && F_last[f] - F_movet[f] <= 30)
 	cut = mv ? F_movet[f] - 10 : F_last[f] - 10; b = -1; bt = 0
-	for (i = 0; i < 9; i++) if (((f, i) in SN_t) && SN_t[f, i] <= cut && SN_t[f, i] > bt) { b = i; bt = SN_t[f, i] }
+	qc = play_stopped(f)
+	if (qc > 0 && qc < cut) cut = qc; else qc = 0
+	for (i = 0; i < SNK; i++) if (((f, i) in SN_t) && SN_t[f, i] <= cut && SN_t[f, i] > bt) { b = i; bt = SN_t[f, i] }
 	if (b < 0 || SN[f, b, "D", 10] < 6) return
 	kd = f SUBSEP "D"; ku = f SUBSEP "U"
-	if (!mv) {
+	if (qc) {
+		# nothing counted after play stopped: nothing to take back, and the record keeps its full length
+		if (S_frz[kd] + S_stut[kd] + S_naive[kd] + S_late[kd] + S_dly[kd] + S_gaps[ku] <= SN[f, b, "D", 6] + SN[f, b, "D", 7] + SN[f, b, "D", 3] + SN[f, b, "D", 2] + SN[f, b, "D", 4] + SN[f, b, "U", 5]) return
+	} else if (!mv) {
 		# only where the faults crowd into the ending: five times as thick there as in the match before it.
 		# A match that was rough all through keeps its last seconds, which were no different from the rest
 		# (one-slot gaps are left out of the count: on a server with empty slots of its own they are everywhere)
@@ -1272,10 +1320,10 @@ function tail_off(f,    i, b, bt, d, k, di, cut, kd, ku, mv, bf, tf, tt) {
 	}
 	snap_load(f, b)
 	F_tailcut[f] = int(F_last[f] - bt)
-	print "TAIL " F_sid[f] " the last " F_tailcut[f] " s not scored: " (mv ? "the match ended and the game moved on" : "the match was ending")
+	print "TAIL " F_sid[f] " the last " F_tailcut[f] " s not scored: " (qc ? "play had stopped" : (mv ? "the match ended and the game moved on" : "the match was ending"))
 }
 function snap_wipe(f,    i, d, di, j) {
-	for (i = 0; i < 9; i++) { delete SN_t[f, i]; for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; for (j = 1; j <= SNV; j++) delete SN[f, i, d, j] } }
+	for (i = 0; i < SNK; i++) { delete SN_t[f, i]; for (di = 1; di <= 2; di++) { d = (di == 1) ? "D" : "U"; for (j = 1; j <= SNV; j++) delete SN[f, i, d, j] } }
 	delete SN_n[f]; delete F_movet[f]; delete F_tailcut[f]; delete F_gpause[f]; delete F_pskip[f]; delete GP[f, "D"]; delete GP[f, "U"]
 }
 
