@@ -323,7 +323,7 @@ Hop-by-hop blame (0.27.0): `hop_loop` (started by `_probe_start` once the trace 
 
 ## Testing
 
-`python test/run_tests.py` runs everything below that can run without a router; do that first. It includes `test/filter_test.py` (the script's filter commands against a stand-in firewall, 0.51.0), `test/probe_test.py` (0.51.1) and `test/label_test.py` (0.53.1).
+`python test/run_tests.py` runs everything below that can run without a router; do that first. With `--quick` (4 December 2026, after the owner asked whether a page change really needed the whole run, five to ten minutes) a slow group is left out when every file it reads is as it was when the group last passed: the engine (the replays and the bench, most of the run: `analyze.awk`, `games.list`, `gen.py`, `bench.py`, the expectations and the awk in use), the script (`filter_test.py`, `probe_test.py`, `label_test.py`: everything in `files/` and `test/stub/`) and the ping buffer's program (`bpf/`, `pb.oct`). The hashes are kept in `test/.passed`, which git ignores, written only by a run with no failure; the runner itself is in every hash, so changing it runs everything once more. A group whose inputs changed runs as always, so `--quick` is safe to use every time; what it skipped is printed, and the last line names it. GitHub runs everything on every push. A new slow test goes into a group with all it reads, or runs every time. It includes `test/filter_test.py` (the script's filter commands against a stand-in firewall, 0.51.0), `test/probe_test.py` (0.51.1) and `test/label_test.py` (0.53.1).
 
 ```
 python3 test/gen.py good | busybox awk -v REPLAY=1 -v DATA=/tmp/none -v RUN=/tmp/none -f files/analyze.awk
