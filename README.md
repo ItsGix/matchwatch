@@ -1,6 +1,6 @@
 # MatchWatch
 
-**Tells you why a match felt bad, from your OpenWrt router. v0.53.0 (pre-release)**
+**Tells you why a match felt bad, from your OpenWrt router. v0.53.1 (pre-release)**
 
 ![A match report: the verdict, four scores and the whole match on one chart](docs/match-report.png)
 
@@ -322,7 +322,7 @@ How soon staying acts depends on how sure MatchWatch is that a server belongs to
 
 | The game is | A server outside your places is turned away | You need to |
 |---|---|---|
-| Known by port and by who hosts it (Call of Duty, Valorant, League of Legends, Overwatch 2, War Thunder, iRacing) | From the first one the game tries, once looked up | Nothing |
+| Known by port and by who hosts it (Call of Duty, Valorant, League of Legends, Overwatch 2, War Thunder, iRacing, games on Microsoft's servers) | From the first one the game tries, once looked up | Nothing |
 | Hosted by a company with a published address list (Call of Duty on Vultr) | Before the game even tries it | Nothing |
 | Known by port alone (Fortnite, Apex Legends, Rocket League and most others) | Only on a port or address block where you have already played | Play one match, or make the game strict |
 | Any named game you made strict | Before it can connect, every time | Press Make strict |
@@ -379,6 +379,7 @@ MatchWatch never looks inside packets. It recognises a game from the **port** on
 |---|---|
 | By port and host | Call of Duty, Valorant, League of Legends, Overwatch 2, Roblox, War Thunder, iRacing |
 | By port | Fortnite, Apex Legends, Rocket League, Counter-Strike 2, Dota 2, Deadlock, Team Fortress 2, Destiny 2, Minecraft (Bedrock), Rust, ARK, DayZ, Palworld, Among Us, Genshin Impact, Street Fighter 6 |
+| By port and host, from what one router saw | Gears of War and other games on Microsoft's own servers, under one label: the page asks which |
 | By port, from unofficial figures | Battlefield, Rainbow Six Siege, Escape from Tarkov, World of Tanks, EA Sports FC, Smite, Paladins |
 
 The list cannot be complete. Many publishers do not publish their ports, games on Steam's network share one label, games hosted player-to-player have no server port, and games that do not use UDP for play (Final Fantasy XIV, World of Warcraft, Minecraft Java) are not seen as matches.

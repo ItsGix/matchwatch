@@ -63,7 +63,7 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.53.0"
+VERSION="0.53.1"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -4578,6 +4578,7 @@ case "$1" in
 	_stagecheck) stage_check ;;
 	_regcheck) reg_check ;;
 	_floor) ping_load; ping_floor "$2" "$3" "${4:-$PHI}" ;;
+	_label) echo "$(label_kind "$2" "$3")|$(label_kind "$2" "$3" name)" ;;          # <server port> "<isp org as>": kind|name, for test/label_test.py
 	stage) cmd_stage "$2" ;;
 	_pb) shift; cmd_pb_on "$@" ;;
 	_pbstop) find_ifaces; pb_clear; pb_json ;;
@@ -7352,10 +7353,17 @@ League of Legends|5000-5500||riot,as6507
 Overwatch 2|12000-64000||blizzard,as57976
 iRacing|15000-52500||iracing
 War Thunder|20000-30000||gaijin
+# Games on Microsoft's own servers (unconfirmed: no publisher source). Microsoft's game hosting gives
+# each game server on a machine a public port of its own, counted up from 30000 in its own examples,
+# which is inside Call of Duty's range. Seen on one router, 3 December 2026: seven matches of Gears of
+# War: E-Day on ports 30005 to 30136, every one named Call of Duty by the relay line below. Neither the
+# port nor the host can say which game it is, so the page asks. This line must stay above that one.
+Gears of War or another Microsoft-hosted game|30000-30999||microsoft,as8075
 # Call of Duty's relays (unconfirmed: no publisher source). Beside the game server, a match keeps a
 # few packets going to a host on Microsoft's network on the same ports. Turned away, the game sits
 # on "connecting to relay". Seen on one router: 39 matches, none played on Microsoft, and during a
-# match 8 packets each way to one beside 1,800 to the game server.
+# match 8 packets each way to one beside 1,800 to the game server (that one on the match's own port,
+# 44998; one on a port from 30000 to 30999 would go by the line above, and be turned away with its place).
 Call of Duty|3074,30000-45000|relay|microsoft,as8075
 Call of Duty|3074,30000-45000||vultr,constant company,choopa,as20473
 
@@ -7599,7 +7607,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.53.0", reloading = false;
+var BUILT = "0.53.1", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}

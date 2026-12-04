@@ -38,10 +38,17 @@ League of Legends|5000-5500||riot,as6507
 Overwatch 2|12000-64000||blizzard,as57976
 iRacing|15000-52500||iracing
 War Thunder|20000-30000||gaijin
+# Games on Microsoft's own servers (unconfirmed: no publisher source). Microsoft's game hosting gives
+# each game server on a machine a public port of its own, counted up from 30000 in its own examples,
+# which is inside Call of Duty's range. Seen on one router, 3 December 2026: seven matches of Gears of
+# War: E-Day on ports 30005 to 30136, every one named Call of Duty by the relay line below. Neither the
+# port nor the host can say which game it is, so the page asks. This line must stay above that one.
+Gears of War or another Microsoft-hosted game|30000-30999||microsoft,as8075
 # Call of Duty's relays (unconfirmed: no publisher source). Beside the game server, a match keeps a
 # few packets going to a host on Microsoft's network on the same ports. Turned away, the game sits
 # on "connecting to relay". Seen on one router: 39 matches, none played on Microsoft, and during a
-# match 8 packets each way to one beside 1,800 to the game server.
+# match 8 packets each way to one beside 1,800 to the game server (that one on the match's own port,
+# 44998; one on a port from 30000 to 30999 would go by the line above, and be turned away with its place).
 Call of Duty|3074,30000-45000|relay|microsoft,as8075
 Call of Duty|3074,30000-45000||vultr,constant company,choopa,as20473
 
