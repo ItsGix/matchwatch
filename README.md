@@ -672,7 +672,7 @@ Updating downloads the installer and runs it as root, exactly as installing by h
 - With the ping buffer on, a match is scored as your device received it, after the buffer.
 - Scores were first calibrated from simulated traffic. Expect the thresholds to need tuning against real matches.
 - Up-front refusal of whole regions covers only hosts with a published address list: today that is Vultr, Google Cloud on Call of Duty's own ports, where the game measures its ping to each region, and Amazon on Rocket League's.
-- Tested on one router and mostly one game. [`CLAUDE.md`](CLAUDE.md) keeps the current list of what has and has not been proven there.
+- Tested on one router and mostly one game. [`CLAUDE.md`](CLAUDE.md) and [`docs/notes.md`](docs/notes.md) keep the current list of what has and has not been proven there.
 
 ## For developers
 
