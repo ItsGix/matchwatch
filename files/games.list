@@ -43,12 +43,16 @@ War Thunder|20000-30000||gaijin
 # which is inside Call of Duty's range. Seen on one router, 3 December 2026: seven matches of Gears of
 # War: E-Day on ports 30005 to 30136, every one named Call of Duty by the relay line below. Neither the
 # port nor the host can say which game it is, so the page asks. This line must stay above that one.
-Gears of War or another Microsoft-hosted game|30000-30999||microsoft,as8075
+# It is a relay line, so its matches are recorded and named but no filter ever turns one away: Call of
+# Duty's relays are on the same host and the same ports (seen 4 December 2026: ports 30071 to 30201,
+# the nearest ones at 3 ms, turned away under a ping range of 25 to 40 while this line was a game's,
+# and the game sat on "waiting for relay"). A relay cut stops a game; a match let through does not.
+Gears of War or another Microsoft-hosted game|30000-30999|relay|microsoft,as8075
 # Call of Duty's relays (unconfirmed: no publisher source). Beside the game server, a match keeps a
 # few packets going to a host on Microsoft's network on the same ports. Turned away, the game sits
 # on "connecting to relay". Seen on one router: 39 matches, none played on Microsoft, and during a
 # match 8 packets each way to one beside 1,800 to the game server (that one on the match's own port,
-# 44998; one on a port from 30000 to 30999 would go by the line above, and be turned away with its place).
+# 44998; one on a port from 30000 to 30999 goes by the line above, a relay line as well).
 Call of Duty|3074,30000-45000|relay|microsoft,as8075
 Call of Duty|3074,30000-45000||vultr,constant company,choopa,as20473
 

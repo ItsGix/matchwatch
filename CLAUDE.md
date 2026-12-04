@@ -1,6 +1,6 @@
 # matchwatch: notes for whoever works on this next
 
-matchwatch runs on an OpenWrt router and judges each online match: the game server, the route to it, the player's own line and their PC. It works from packet timing only. The one thing that alters game traffic is the ping buffer, off unless the owner sets it. Version 0.54.0.
+matchwatch runs on an OpenWrt router and judges each online match: the game server, the route to it, the player's own line and their PC. It works from packet timing only. The one thing that alters game traffic is the ping buffer, off unless the owner sets it. Version 0.54.1.
 
 ## Layout
 
@@ -34,7 +34,7 @@ Slow tools: an rpcd call must answer within seconds, so the line test and route 
 Read a part's section before changing that part (search the file for the function, file or setting name). When a change teaches something, write it there, with the version and the date. Add to this file only what applies to every change.
 
 - Measuring and scoring a match: Unnamed ports (0.18.0); Reasons and grades (0.22.1); Hop-by-hop blame (0.27.0); Traffic that is not a match (0.34.2, 0.36.2); Extra packets are not updates (0.47.2); What an inspection found (0.47.3, 0.47.4); The end of a match is not part of it (0.47.5); An audit of the scores against the raw data (0.48.2, 0.48.3); A server's own rhythm (0.48.4 to 0.48.6); Faster servers, and whether timing is the right way (2 December 2026); Every stream read against its own normal (0.50.0); The first real matches on 0.50.0, and play that had already stopped (0.50.1, 0.50.2); A look over the router's own records (0.51.1); Signs of loss (0.46.0).
-- Choosing servers: places, ping range and blocks: Whole ranges (0.20.0); Where each game plays (0.21.0); Single servers in the pool (0.23.0); Strict games (0.25.0); Ping range (0.35.0, 0.35.1); Relays (0.36.1); Why a ping range "bugs the game out" (0.47.6); Why the filter never steered Call of Duty (0.48.7); Said when it is seen, not by rule (0.48.8); The filter and the restart, looked into (2 December 2026); A change taken in two steps (0.51.0); More hosts in the geo-filter (0.52.0); A rehearsal of the filter on the router (0.52.1); Too far away to be inside a ping (0.53.0).
+- Choosing servers: places, ping range and blocks: Whole ranges (0.20.0); Where each game plays (0.21.0); Single servers in the pool (0.23.0); Strict games (0.25.0); Ping range (0.35.0, 0.35.1); Relays (0.36.1); Why a ping range "bugs the game out" (0.47.6); Why the filter never steered Call of Duty (0.48.7); Said when it is seen, not by rule (0.48.8); The filter and the restart, looked into (2 December 2026); A change taken in two steps (0.51.0); More hosts in the geo-filter (0.52.0); A rehearsal of the filter on the router (0.52.1); Too far away to be inside a ping (0.53.0); Microsoft's servers are never turned away (0.54.1).
 - Names of games: Which game (0.32.0 to 0.34.1); A game on Microsoft's servers is not Call of Duty (0.53.1); Renaming several matches at once (0.54.0).
 - The ping buffer: The ping buffer (0.41.0 to 0.46.0).
 - QoSmate: QoSmate match record (0.18.0); Match mode (0.30.0 to 0.38.6); Ports (0.33.0); QoSmate speed advice (0.37.0).

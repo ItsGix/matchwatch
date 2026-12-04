@@ -63,7 +63,7 @@ cat > "$R/usr/bin/matchwatch.new" <<'MW_FILE_END_0'
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.54.0"
+VERSION="0.54.1"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -7390,12 +7390,16 @@ War Thunder|20000-30000||gaijin
 # which is inside Call of Duty's range. Seen on one router, 3 December 2026: seven matches of Gears of
 # War: E-Day on ports 30005 to 30136, every one named Call of Duty by the relay line below. Neither the
 # port nor the host can say which game it is, so the page asks. This line must stay above that one.
-Gears of War or another Microsoft-hosted game|30000-30999||microsoft,as8075
+# It is a relay line, so its matches are recorded and named but no filter ever turns one away: Call of
+# Duty's relays are on the same host and the same ports (seen 4 December 2026: ports 30071 to 30201,
+# the nearest ones at 3 ms, turned away under a ping range of 25 to 40 while this line was a game's,
+# and the game sat on "waiting for relay"). A relay cut stops a game; a match let through does not.
+Gears of War or another Microsoft-hosted game|30000-30999|relay|microsoft,as8075
 # Call of Duty's relays (unconfirmed: no publisher source). Beside the game server, a match keeps a
 # few packets going to a host on Microsoft's network on the same ports. Turned away, the game sits
 # on "connecting to relay". Seen on one router: 39 matches, none played on Microsoft, and during a
 # match 8 packets each way to one beside 1,800 to the game server (that one on the match's own port,
-# 44998; one on a port from 30000 to 30999 would go by the line above, and be turned away with its place).
+# 44998; one on a port from 30000 to 30999 goes by the line above, a relay line as well).
 Call of Duty|3074,30000-45000|relay|microsoft,as8075
 Call of Duty|3074,30000-45000||vultr,constant company,choopa,as20473
 
@@ -7639,7 +7643,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.54.0", reloading = false;
+var BUILT = "0.54.1", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -8845,7 +8849,7 @@ function pageMatch(id) {
 			// this match was played on a server outside the places being stayed on: say so, and why it was not turned away
 			var og = m.game || m.label || "this game", why = m.outside === "allowed" ? "You added this server to the pool yourself, so it is always let through."
 				: m.outside === "port" ? og + " is known by its port alone, and no match had been played on this port or address block before, so MatchWatch could not be sure it was the game. Its address block is turned away from now on. Make " + og + " strict, on the Servers page, to stop the first one too."
-				: m.outside === "relay" ? "It is on a network " + og + " uses for its relays, and MatchWatch never turns a game's relay away: with its relay refused, the game is left trying to connect to it."
+				: m.outside === "relay" ? "It is on a network that carries games' relays as well, and from the router a relay and a match there look the same. MatchWatch never turns a relay away: with its relay refused, a game is left trying to connect to it."
 				: m.outside === "host" ? "It connected in the moment before it could be looked up, or your places changed while you were playing. Its address block is turned away from now on. Make " + og + " strict, on the Servers page, to hold new servers until they have been placed."
 				: "The game on this port has no name yet, and MatchWatch never turns an unnamed game away. Name it under Tools, Games.";
 			view.appendChild(h("div", { cls: "banner far" }, h("p", null, h("b", "Played outside what you let in. "), "This server is in " + (place(m) || "a place") + ", outside your places or your ping range. " + why)));

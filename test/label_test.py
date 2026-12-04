@@ -34,7 +34,8 @@ NOBODY, VULTR, MS, CF = "198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.
 GEARS = "Gears of War or another Microsoft-hosted game"
 # port, server, kind, known by host (the lobby check judges it from its first server), name
 WANT = [
-    (30005, MS, "game", 1, GEARS), (30103, MS, "game", 1, GEARS), (30999, MS, "game", 1, GEARS),
+    # named and recorded, never turned away: Call of Duty's relays share the host and the ports (0.54.1)
+    (30005, MS, "relay", 0, GEARS), (30103, MS, "relay", 0, GEARS), (30141, MS, "relay", 0, GEARS), (30999, MS, "relay", 0, GEARS),
     (31000, MS, "relay", 0, "Call of Duty"), (44998, MS, "relay", 0, "Call of Duty"), (3074, MS, "relay", 0, "Call of Duty"),
     (30103, VULTR, "game", 1, "Call of Duty"), (44998, VULTR, "game", 1, "Call of Duty"),
     (30103, NOBODY, "game", 0, "Call of Duty"), (9102, NOBODY, "game", 0, "Fortnite or Rocket League"),
