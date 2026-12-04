@@ -17,6 +17,9 @@ Too far away to be inside a ping (0.53.0): a datacentre whose ping is impossible
 reasoned from, and the least a ping can be by distance alone, worked out by the script with a cosine series,
 is set beside the same figure from Python's own maths for places all over the world.
 
+Naming several matches at once (0.54.0): the ones asked for and no others, each for that match only, one
+that is not in the history or is on a port nobody has named left alone, and all of it undone again.
+
     python test/probe_test.py          exit 1 when something is not as it should be
 
 Everything is invented: documentation addresses, a history of six matches.
@@ -79,6 +82,29 @@ def main():
         check("a match that is not there removes nothing", left2 == left and "nothing to remove" in out, (left2, out[-200:]))
         over = [f for f in os.listdir(data) if f.startswith("sessions.tsv.")]
         check("nothing the rewrite worked from is left behind", over == [], over)
+        # naming several matches at once
+        history()
+        open(os.path.join(data, "sessions.tsv"), "a", encoding="utf-8", newline="\n").write(T.join(["1794009000"] + row[1:5] + ["1234"] + row[6:]) + "\n")
+        mgf = os.path.join(data, "matchgames")
+        names = lambda: sorted(tuple(l.split(T)) for l in open(mgf, encoding="utf-8").read().split("\n") if l)
+        hist = lambda: open(os.path.join(run, "www", "history.json"), encoding="utf-8").read()
+        out = mw("matchgames", "%d/%d/1/1794009000" % (starts[0], starts[1]), "Gears", "of", "War")
+        check("several matches are named at once, and only those", names() == [(str(starts[0]), "Gears of War"), (str(starts[1]), "Gears of War")], (names(), out[-200:]))
+        check("it says how many, and how many it left alone", "Recorded 2 matches as Gears of War." in out and "2 left as they were" in out, out[-300:])
+        check("the history shows the name on those two and the label on the rest", hist().count('"game":"Gears of War","label":"Call of Duty"') == 2 and hist().count('"game":"Call of Duty","label":"Call of Duty"') == 4, hist()[:200])
+        pl = os.path.join(data, "playing")
+        check("nothing carries on to later matches", not os.path.exists(pl) or open(pl).read().strip() == "", open(pl).read() if os.path.exists(pl) else "")
+        out = mw("_action", "matchgames", "%d/%d" % (starts[1], starts[3]), "", "", "Rocket League")
+        check("the page's own action does the same, and a second name replaces the first", names() == [(str(starts[0]), "Gears of War"), (str(starts[1]), "Rocket League"), (str(starts[3]), "Rocket League")], (names(), out[-200:]))
+        out = mw("matchgames", "1794009000", "Some", "Game")
+        check("a match on a port nobody has named is not named", names()[0:1] == [(str(starts[0]), "Gears of War")] and len(names()) == 3 and "none of those can be named" in out, (names(), out[-200:]))
+        out = mw("matchgames", "%d;reboot" % starts[0], "X")
+        check("anything but match starts is refused", "usage" in out and len(names()) == 3, out[-200:])
+        out = mw("matchgames", "%d/%d/%d" % (starts[0], starts[1], starts[5]))
+        check("no name puts them back, and leaves the others", names() == [(str(starts[3]), "Rocket League")] and "2 matches are back" in out, (names(), out[-200:]))
+        over = [f for f in os.listdir(data) if f.startswith("matchgames.")]
+        check("nothing the rewrite worked from is left behind", over == [], over)
+        os.remove(mgf); history()
         # the table of datacentres. Before: Honolulu measured an hour ago, Tokyo eight days ago. Now London
         # gives three late replies the first time, Madrid nothing the first time, Honolulu and Tokyo nothing at all
         now = int(time.time()); hour = str(now - 3600)

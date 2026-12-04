@@ -28,7 +28,7 @@ var page = "", pageArg = "", armed = 0, view = shadow.getElementById("view");
 // another, MatchWatch has been updated under this page: the browser's stored copies of the dashboard
 // files are fetched afresh, which replaces them, and the page reloads itself. Without this an updated
 // router kept showing the old dashboard until the browser happened to let go of it.
-var BUILT = "0.53.1", reloading = false;
+var BUILT = "0.54.0", reloading = false;
 function freshReload() {
 	var urls = {}, go = function () { location.reload(); };
 	try { performance.getEntriesByType("resource").forEach(function (e) { if (/\/matchwatch\/[^?]*\.(js|css)(\?|$)/.test(e.name)) urls[e.name] = 1; }); } catch (e) {}
@@ -1353,6 +1353,46 @@ function hoursStrip() {
 	note += (best >= 0 && worst >= 0 && best !== worst) ? "Best so far: " + best + ":00 (" + Math.round(s[best] / n[best]) + " over " + n[best] + " matches). Worst: " + worst + ":00 (" + Math.round(s[worst] / n[worst]) + " over " + n[worst] + ")." : "It needs a few matches in several different hours before it can name a best and worst time.";
 	return h("div", null, wrap, h("p", { cls: "note", text: note }));
 }
+// Renaming several matches at once (0.54.0). PICK lives outside the page so a redraw keeps the ticks:
+// null, or { on: { start: 1 }, name: what is in the box }. The bar sits above the Matches table while its
+// rows carry tick boxes. Only the ticked matches change: nothing carries on to later ones.
+var PICK = null;
+function pickBar(shown, after) {
+	var box = h("div", { cls: "gamepick pickbar" }), used = [], lead = h("b"), save = h("button", { type: "button", cls: "solid" });
+	D.hist.forEach(function (m) { if (m.game && m.label && m.game !== m.label && used.indexOf(m.game) < 0) used.push(m.game); });
+	var ids = function () { return shown.filter(function (m) { return PICK.on[m.start]; }).map(function (m) { return m.start; }); };
+	var inp = h("input", { type: "text", cls: "keep", maxlength: "40", placeholder: "Which game were these?", autocomplete: "off", "aria-label": "The game the ticked matches were" });
+	inp.value = PICK.name || "";
+	inp.addEventListener("input", function () { PICK.name = inp.value; });
+	var paint = function () {
+		var n = ids().length;
+		lead.textContent = !n ? "Tick the matches to rename. " : n === 1 ? "1 match ticked. " : n + " matches ticked. ";
+		save.textContent = !n ? "Rename" : n === 1 ? "Rename 1 match" : "Rename " + n + " matches";
+		if (after) after(n);
+	};
+	var send = function (v) {
+		var list = ids();
+		if (!list.length) { toast("Tick a match first.", true); return; }
+		v = String(v).replace(/[^A-Za-z0-9 .:-]/g, "").replace(/ +/g, " ").trim().slice(0, 40);
+		Array.prototype.forEach.call(box.querySelectorAll("button"), function (b) { b.disabled = true; });
+		api("matchgames", list.join("/"), "&name=" + v).then(function (j) {
+			Array.prototype.forEach.call(box.querySelectorAll("button"), function (b) { b.disabled = false; });
+			toast(j.out || j.error || "That did not work.", !j.ok);
+			if (j.ok) { PICK.on = {}; PICK.name = ""; inp.value = ""; refresh(true); }
+		});
+	};
+	save.addEventListener("click", function () { if (!inp.value.trim()) { inp.focus(); toast("Say which game they were first.", true); return; } send(inp.value); });
+	inp.addEventListener("keydown", function (e) { if (e.key === "Enter") save.click(); });
+	var line = h("div", { cls: "stayform" }, inp, save);
+	used.slice(0, 4).forEach(function (g) { var b = h("button", { type: "button", text: g }); b.addEventListener("click", function () { send(g); }); line.appendChild(b); });
+	var back = h("button", { type: "button", text: "Back to MatchWatch's name" });
+	back.addEventListener("click", function () { send(""); });
+	line.appendChild(back);
+	box.appendChild(h("p", { cls: "note" }, lead, "Only the ticked matches are renamed. Matches you play later keep the name MatchWatch gives them."));
+	box.appendChild(line);
+	box.appendChild(h("p", { cls: "note fine", text: "This changes the name only. Staying on places, strict and the lobby check still go by the server's port." }));
+	return { box: box, paint: paint };
+}
 function pageMatches() {
 	view.textContent = ""; view.appendChild(h("h1", "Matches"));
 	var np = namePrompt(function () { if (page === "matches") pageMatches(); });
@@ -1365,22 +1405,52 @@ function pageMatches() {
 	var hd = h("h2", { id: "every", text: hourFilter >= 0 ? "Matches starting between " + hh(hourFilter) + " and " + hh((hourFilter + 1) % 24) : "Every match" });
 	view.appendChild(hd);
 	if (hourFilter >= 0) { var allb = h("button", { type: "button", text: "Show every match" }); allb.style.marginLeft = "0"; allb.addEventListener("click", function () { hourFilter = -1; pageMatches(); }); view.appendChild(h("div", { cls: "actions" }, allb)); }
-	var games = []; D.hist.forEach(function (m) { if (m.game && games.indexOf(m.game) < 0) games.push(m.game); });
+	var tools = h("div", { cls: "stayform" }), games = []; D.hist.forEach(function (m) { if (m.game && games.indexOf(m.game) < 0) games.push(m.game); });
 	if (games.length > 1) {
 		var sel = h("select", { "aria-label": "Show one game" }); sel.appendChild(h("option", { value: "", text: "Every game" }));
 		games.forEach(function (g) { var o = h("option", { value: g, text: g }); if (g === gameFilter) o.selected = true; sel.appendChild(o); });
 		sel.addEventListener("change", function () { gameFilter = sel.value; pageMatches(); });
-		view.appendChild(h("div", { cls: "stayform" }, sel));
+		tools.appendChild(sel);
 	} else gameFilter = "";
-	view.appendChild(h("p", { cls: "sub", text: "Select a match for its full report. Flags is how many moments you marked with \"I felt that\"." }));
+	if (RO) PICK = null;
+	else {
+		var pb = h("button", { type: "button", cls: "toggle", text: PICK ? "Done renaming" : "Rename several", "aria-pressed": PICK ? "true" : "false" });
+		pb.addEventListener("click", function () { PICK = PICK ? null : { on: {}, name: "" }; pageMatches(); });
+		tools.appendChild(pb);
+	}
+	if (tools.firstChild) view.appendChild(tools);
+	var shown = D.hist.filter(function (m) { return !(gameFilter && m.game !== gameFilter) && !(hourFilter >= 0 && hourOf(m) !== hourFilter); });
+	var bar = null, allBox = null, sets = [];
+	if (PICK) {
+		// a tick on a match that is no longer shown would rename what cannot be seen
+		var keep = {}; shown.forEach(function (m) { if (PICK.on[m.start]) keep[m.start] = 1; }); PICK.on = keep;
+		bar = pickBar(shown, function (n) { if (allBox) { allBox.checked = n > 0 && n === shown.length; allBox.indeterminate = n > 0 && n < shown.length; } });
+		view.appendChild(bar.box);
+	}
+	view.appendChild(h("p", { cls: "sub", text: PICK ? "Select a row to tick it. Done renaming brings the match reports back." : "Select a match for its full report. Flags is how many moments you marked with \"I felt that\"." }));
 	var heads = [["When"], ["Where"], ["Server"], ["Length"], ["Ping ms", "num"], ["Jitter ms", "num"], ["Missing % (est.)", "num"], ["Overall", "num"], ["Finding"], ["Flags", "num"], ["", ""]];
 	heads.splice(1, 0, ["Game"]);
+	if (PICK) { heads.pop(); heads.unshift(["", "tick"]); }
 	var t = table(heads);
-	D.hist.forEach(function (m) {
-		if (gameFilter && m.game !== gameFilter) return;
-		if (hourFilter >= 0 && hourOf(m) !== hourFilter) return;
+	if (PICK) {
+		allBox = h("input", { type: "checkbox", "aria-label": "Tick every match shown" });
+		allBox.addEventListener("change", function () { var on = allBox.checked; sets.forEach(function (s) { s(on, true); }); bar.paint(); });
+		t.querySelector("th").appendChild(allBox);
+	}
+	shown.forEach(function (m) {
 		var cells = [[when(m.start)], [place(m)], [m.ip], [mins(m.dur)], [m.ping == null ? "n/a" : fmt(m.ping, 1), "num"], [fmt(m.jit, 2), "num"], [fmt(m.lost, 2), "num"], [String(m.overall), "num s " + cls(m.overall)], [FINDING[m.code] || m.code], (function () { var td = h("td", { cls: "num", text: m.marks ? String(m.marks) : "" }); if (m.marks) td.title = "Moments you flagged: " + m.marksum + ". The match report has the detail."; return td; })()];
 		cells.splice(1, 0, [m.game || ""]);
+		if (PICK) {
+			var cb = h("input", { type: "checkbox", "aria-label": "Rename the match of " + when(m.start) });
+			cells.unshift(h("td", { cls: "tick" }, cb));
+			var trp = row(cells), set = function (on, quiet) { if (on) PICK.on[m.start] = 1; else delete PICK.on[m.start]; cb.checked = on; trp.classList.toggle("picked", on); if (!quiet) bar.paint(); };
+			trp.classList.add("pickable"); cb.checked = !!PICK.on[m.start]; trp.classList.toggle("picked", cb.checked);
+			cb.addEventListener("click", function (e) { e.stopPropagation(); set(cb.checked); });
+			trp.addEventListener("click", function () { set(!cb.checked); });
+			sets.push(set);
+			t.lastChild.appendChild(trp);
+			return;
+		}
 		var rm = h("td", { cls: "act" }); rm.appendChild(act("Remove", "forgetmatch", m.start, { confirm: "Confirm: remove this match" })); cells.push(rm);
 		var tr = row(cells);
 		tr.tabIndex = 0; tr.setAttribute("role", "link");
@@ -1389,6 +1459,7 @@ function pageMatches() {
 		t.lastChild.appendChild(tr);
 	});
 	view.appendChild(h("div", { cls: "tablewrap" }, t));
+	if (bar) bar.paint();
 }
 function pageServers() {
 	view.textContent = ""; view.appendChild(h("h1", "Servers"));
@@ -2152,6 +2223,7 @@ function route(keep) { // keep === true: a redraw with fresh data, so stay where
 	OV = null;
 	Array.prototype.forEach.call(shadow.querySelectorAll("nav a"), function (a) { if (a.getAttribute("data-p") === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
 	pageMatch.repaint = null;
+	if (page !== "matches") PICK = null;          // renaming several is left by leaving the page
 	if (page === "live") pageLive(); else if (page === "match") pageMatch(pageArg || "last"); else if (page === "matches") pageMatches(); else if (page === "servers") pageServers(); else pageTools();
 	if (keep !== true) window.scrollTo(0, 0);
 }

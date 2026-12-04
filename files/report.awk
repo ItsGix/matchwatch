@@ -43,6 +43,9 @@ BEGIN {
 		close(BLOCK)
 	}
 }
+# which of the matches in ARG (starts with "/" between) can be given a name by hand: those on file whose
+# port has a label that is not voice chat (0.54.0)
+MODE == "nameable" { if (NF >= 39 && index("/" ARG "/", "/" $1 "/") > 0) { i = which_label($6, $9 " " $10); if (i && GM[i, 3] != "voice") print $1 } next }
 NF >= 39 {
 	n++
 	for (i = 1; i <= NF; i++) R[n, i] = $i

@@ -7,7 +7,7 @@
 # Free software: you may share and change it under the GNU General Public License, version 3 or later.
 # It comes with no warranty. The full text is in the LICENSE file of the project.
 
-VERSION="0.53.1"
+VERSION="0.54.0"
 CONF="${MW_CONF:-}"	# tests point this at a shell file; on the router the settings are in /etc/config/matchwatch
 LIB="${MW_LIB:-/usr/lib/matchwatch}"
 RUN="${MW_RUN:-/tmp/matchwatch}"
@@ -2243,6 +2243,32 @@ EOF
 }
 
 # ---- which game a match really was, for labels that cover several games (Steam's network, mostly)
+cmd_matchgames() { # <match starts, "/" between> [name] : several matches at once (0.54.0). No name: back to the name MatchWatch gives.
+	# Each is named as "this match only": nothing carries on to later matches, and no standing name is touched.
+	local list="$1" name="$2" ok d asked msg tmp="$DATA/matchgames.$$"
+	case "$list" in ""|*[!0-9/]*) die "usage: matchwatch matchgames <match starts as in 'matchwatch history', with / between> [game name]" ;; esac
+	case "$name" in *[!A-Za-z0-9\ .:-]*) die "names may only use letters, numbers, spaces, dots, colons and hyphens" ;; esac
+	[ "${#name}" -le 40 ] || die "that name is too long"
+	[ "${#list}" -le 6000 ] || die "that is too many matches at once"
+	touch "$DATA/sessions.tsv" "$DATA/matchgames"
+	asked="$(echo "$list" | tr '/' '\n' | sort -u | awk 'NF { n++ } END { print n + 0 }')"
+	if [ -n "$name" ]; then
+		ok="$(awk -v MODE=nameable -v ARG="$list" -v GAMES="$LIB/games.list" -v GAMESL="$DATA/games.local" -f "$LIB/report.awk" "$DATA/sessions.tsv" | sort -u | tr '\n' '/')"
+		d="$(echo "$ok" | tr '/' '\n' | awk 'NF { n++ } END { print n + 0 }')"
+		[ "$d" -gt 0 ] || die "none of those can be named: a match must be in the history, and on a port that has a name (name the port under Tools, Games)"
+		{ awk -F'\t' -v ok="/$ok" 'index(ok, "/" $1 "/") == 0' "$DATA/matchgames"; echo "$ok" | tr '/' '\n' | awk -v n="$name" 'NF { print $0 "\t" n }'; } | tail -n 5000 > "$tmp" && mv -f "$tmp" "$DATA/matchgames"
+		msg="Recorded $d match$([ "$d" = 1 ] || echo es) as $name."
+		[ "$asked" -le "$d" ] || msg="$msg $((asked - d)) left as they were: not in the history, or on a port nobody has named."
+	else
+		d="$(awk -F'\t' -v ok="/$list/" 'index(ok, "/" $1 "/") > 0 { n++ } END { print n + 0 }' "$DATA/matchgames")"
+		awk -F'\t' -v ok="/$list/" 'index(ok, "/" $1 "/") == 0' "$DATA/matchgames" > "$tmp" && mv -f "$tmp" "$DATA/matchgames"
+		if [ "$d" = 0 ]; then msg="None of those had a name from you, so nothing changed."
+		else msg="$d match$([ "$d" = 1 ] && echo " is" || echo "es are") back to the name MatchWatch gives."; fi
+	fi
+	rm -f "$tmp"
+	export_json
+	echo "$msg"
+}
 cmd_matchgame() { # <match start> [name] [hours] : record a match as this game. No name: back to the label.
 	# hours says how long the name carries on to later matches under the same label: 0 = this match only,
 	# a number = that many hours from now, nothing = until the owner changes it
@@ -3635,6 +3661,7 @@ cmd_action() { # action [arg] [days] [place] [name] : prints the result; a non-z
 		allow) cmd_allow add "$arg" ;;
 		matchmodeon) cmd_matchmode on ;;
 		matchgame) [ -n "$arg" ] || die "choose a match"; cmd_matchgame "$arg" "$name" "$days" ;;
+		matchgames) [ -n "$arg" ] || die "tick a match first"; cmd_matchgames "$arg" "$name" ;;
 		matchmodeoff) cmd_matchmode off ;;
 		# four speeds in kbit from the dashboard, as playing-down/playing-up/between-down/between-up
 		matchmodeset) set -- $(echo "$arg" | sed 's#^/#0/#; s#//#/0/#g; s#//#/0/#g; s#/$#/0#' | tr '/' ' '); [ $# = 4 ] || [ $# = 5 ] || die "that is not four speeds"; cmd_matchmode speeds "$@" ;;
@@ -4462,6 +4489,7 @@ matchwatch $VERSION - game server and connection judge
   matchwatch allow [add|remove <ip>] single servers let through the places you stay on, whatever their region
   matchwatch strict [on|off <game>]  hold every new server of a game until it has been placed
   matchwatch matchgame <start> [name]   say which game a match really was, when MatchWatch named it wrongly or cannot tell
+  matchwatch matchgames <start/start/...> [name]   the same for several matches at once; no name puts them back
   matchwatch matchmode [on|off]      with QoSmate: one pair of speeds while you play, another between matches
   matchwatch matchmode speeds <playing down> <playing up> <between down> <between up> [seconds]   in kbit, 0 = the default;
                                seconds is how long after a match the between-matches speeds wait (30 unless you say)
@@ -4517,6 +4545,7 @@ case "$1" in
 	allow) cmd_allow "$2" "$3" ;;
 	matchmode) shift; cmd_matchmode "$@" ;;
 	matchgame) c="$2"; if [ $# -ge 2 ]; then shift 2; else shift; fi; cmd_matchgame "$c" "$*" ;;
+	matchgames) c="$2"; if [ $# -ge 2 ]; then shift 2; else shift; fi; cmd_matchgames "$c" "$*" ;;
 	_mmstop) [ "$MATCH_MODE" = 1 ] && mm_set own; rm -f "$RUN/mm.state" ;;
 	_mmcheck) mm_check ;;
 	_stagecheck) stage_check ;;

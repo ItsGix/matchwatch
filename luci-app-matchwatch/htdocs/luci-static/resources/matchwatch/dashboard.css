@@ -181,6 +181,13 @@ td.act > * + * { margin-left: 6px; }
 td.act button:not(.star) { padding: 4px 11px; }
 .kept { color: var(--muted); font-size: 0.85rem; padding: 0 6px; cursor: help; }
 tr[tabindex] { cursor: pointer; } tr[tabindex]:hover td { background: var(--soft); }
+/* renaming several matches: a tick box per row, the ticked rows tinted */
+th.tick, td.tick { width: 30px; padding-right: 6px; }
+td.tick input, th.tick input { width: 17px; height: 17px; margin: 0; vertical-align: middle; accent-color: var(--pen); cursor: pointer; }
+tr.pickable { cursor: pointer; } tr.pickable:hover td { background: var(--soft); }
+tr.picked td, tr.picked:hover td { background: var(--soft); background: color-mix(in srgb, var(--pen) 13%, transparent); }
+button.toggle[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--pen); }
+@media (pointer: coarse) { td.tick input, th.tick input { width: 22px; height: 22px; } th.tick, td.tick { width: 38px; } }
 .tag { display: inline-block; font-size: 0.78rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; color: var(--bad); background: var(--soft); background: color-mix(in srgb, var(--bad) 16%, transparent); }
 .tag.keep { color: var(--ok); background: var(--soft); background: color-mix(in srgb, var(--ok) 16%, transparent); }
 

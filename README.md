@@ -1,6 +1,6 @@
 # MatchWatch
 
-**Tells you why a match felt bad, from your OpenWrt router. v0.53.1 (pre-release)**
+**Tells you why a match felt bad, from your OpenWrt router. v0.54.0 (pre-release)**
 
 ![A match report: the verdict, four scores and the whole match on one chart](docs/match-report.png)
 
@@ -391,7 +391,7 @@ A port cannot always name the game. Games on Steam's network all look alike, so 
 - **This match only**, the default for a wrongly named game.
 - **1 day** (the default for a shared network), **1 month** or **until I change it**, which rename every match filed under that label for that long.
 
-This changes the name only. Filtering still goes by the server's port; if a port is always another game for you, use **Add a game** on the Tools page. From the command line: `matchwatch matchgame <match start> <name>`.
+This changes the name only. Filtering still goes by the server's port; if a port is always another game for you, use **Add a game** on the Tools page. To rename a whole evening at once, press **Rename several** on the Matches page, tick the matches and give the name; only the ticked matches change. From the command line: `matchwatch matchgame <match start> <name>`.
 
 ### Games it does not recognise
 
@@ -613,7 +613,7 @@ Everything is also available over SSH:
 | `matchwatch stage` / `stage now` | Where a change to what you let in stands; put all of it in force at once |
 | `matchwatch regions [measure]` | Ping every region, nearest first |
 | `matchwatch game name <port or lo-hi> <name> [hosts] [voice]` / `game remove` | Name a game by port, or take a name away |
-| `matchwatch matchgame <start> [name]` | Say which game a match was |
+| `matchwatch matchgame <start> [name]` | Say which game a match was (`matchgames <start/start/...> [name]` for several) |
 | `matchwatch mark` | Flag this moment, same as the "I felt that" button |
 | `matchwatch qos` | During a match: is the game in QoSmate's top priority queue? |
 | `matchwatch qos fix` / `qos unfix` | Add or remove QoSmate rules that prioritise your gaming device |
