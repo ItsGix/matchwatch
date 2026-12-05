@@ -317,8 +317,14 @@ function pingWords(lo, hi) { return lo && hi ? lo + " to " + hi + " ms" : hi ? h
 function pingOut(ms, lo, hi) { return (lo > 0 && ms < lo) || (hi > 0 && ms > hi); }
 // is anything being turned away at all: places, a ping range, or both
 function filtering() { return (D.info.stays || []).length > 0 || pingRange().on; }
+// Places and the ping range are marked Beta (0.54.1): a server is judged by where its address is and which
+// port it uses, and where a game shares a host and ports with something else that cannot say what it is.
+function betaTag() { return h("span", { cls: "beta", text: "Beta" }); }
+function betaLine() {
+	return h("p", { cls: "note betaline" }, betaTag(), "Places and the ping range go by where a server's address is and which port it uses. Where a game shares a hosting company and ports with something else, such as another game's relay, MatchWatch lets the server through rather than risk cutting a game off, so some games cannot be steered.");
+}
 function pingSection() {
-	var pr = pingRange(), box = h("div", null, h("h2", "Ping range"));
+	var pr = pingRange(), box = h("div", null, h("h2", null, "Ping range", betaTag()));
 	var lo = h("input", { type: "number", min: "0", max: "2000", step: "1", inputmode: "numeric", placeholder: "No lowest", "aria-label": "Lowest ping to let in, in ms" });
 	var hi = h("input", { type: "number", min: "0", max: "2000", step: "1", inputmode: "numeric", placeholder: "No highest", "aria-label": "Highest ping to let in, in ms" });
 	if (pr.lo) lo.value = pr.lo; if (pr.hi) hi.value = pr.hi;
@@ -1470,6 +1476,7 @@ function pageServers() {
 	SERVTABS.forEach(function (t) { var a = h("a", { href: "#/servers/" + t[0], text: t[1] }); if (t[0] === tab) a.setAttribute("aria-current", "page"); seg.appendChild(a); });
 	view.appendChild(seg);
 	if (tab === "places") {
+	view.appendChild(betaLine());
 	filterBanners().forEach(function (b) { view.appendChild(b); });
 	if (stays.length) {
 		var bn = h("div", { cls: "banner" }, h("p", null, h("b", "Staying on " + stays.join(", ") + ". "), "A server in any of these is allowed" + (prg.on ? ", if its ping is " + pingWords(prg.lo, prg.hi) : "") + ". Servers anywhere else are turned away as the game tries them. " + "A place is dropped if matches there start rating badly."), act("Stop staying", "stayoff", null, {}));

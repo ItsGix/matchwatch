@@ -272,7 +272,7 @@ if __name__ == "__main__":
     shoot(browser, f"?shot=card#/match/{bad}", f"{D}/card.png", 760)
     shoot(browser, f"?shot=net#/match/{ROUTEM}", f"{D}/network.png", 900)
     shoot(browser, "#/servers", f"{D}/pool.tmp.png", 5200)
-    crop("pingrange", (0, 1345, 1180, 1650), "pool.tmp"); crop("map", (0, 390, 1180, 1150), "pool.tmp"); os.remove(f"{D}/pool.tmp.png")
+    crop("pingrange", (0, 1432, 1180, 1737), "pool.tmp"); crop("map", (0, 477, 1180, 1237), "pool.tmp"); os.remove(f"{D}/pool.tmp.png")
     shoot(browser, "#/tools", f"{D}/tools.png", 2600); crop("tools", (0, 0, 1180, 1262))
     assert os.path.getsize(f"{D}/match-report.png") > 60000, "the match report picture is nearly empty: the match was not found"
     assert os.path.getsize(f"{D}/card.png") > 20000, "the shareable picture was not made"
